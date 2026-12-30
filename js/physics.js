@@ -57,11 +57,15 @@ class Flight{
     this.alpha=0;this.beta=0;this.G=1;this.ias=air?170:0;this.tas=this.ias;this.mach=0;this.vs=0;
     this.stalled=false;this.crashed=false;this.crashReason='';this.time=0;this.airTime=air?5:0;
     // engine = aggregate (min of L/R for twin, single value otherwise)
-    // engineL / engineR always present so UI and particles can read either form
+    // engineL / engineR always present so UI and particles can read either form.
+    // Only physical zones carry a discrete state / emit transitions (see
+    // damageZones): single = 'engine', twin = 'engineL' + 'engineR'. The
+    // aggregate 'engine' on a twin (and the mirrored L/R slots on a single)
+    // stays readable for calculations/UI but never emits state events.
     this.health={engine:1,engineL:1,engineR:1,lwing:1,rwing:1,tipL:1,tipR:1,tail:1,gear:1,body:1};
-    // Discrete state per zone, kept in sync by refreshDamageStates().
+    // Discrete state per physical zone, kept in sync by refreshDamageStates().
     this.damageStates={};
-    for(const k of Object.keys(this.health))this.damageStates[k]=damageStateOf(this.health[k]);
+    for(const k of this.damageZones())this.damageStates[k]=damageStateOf(this.health[k]);
     this.shake=0;this.turb=[0,0,0];this.ctrl={pitch:0,roll:0,yaw:0};
     this.lastLanding=null;this.events=[];
     this.prev={pos:this.pos.slice(),q:this.q.slice()};
@@ -77,9 +81,19 @@ class Flight{
       this.health.engineR=this.health.engine;
     }
   }
-  /** Re-derive discrete states; emit one 'damageState' event per transition. */
+  /** Physical damage zones for this airframe (aggregate/mirrored engine
+   *  slots excluded, so state events are never duplicated). */
+  damageZones(){
+    return this.isTwin()
+      ?['engineL','engineR','lwing','rwing','tipL','tipR','tail','gear','body']
+      :DAMAGE_PARTS;
+  }
+  /** Re-derive discrete states; emit one 'damageState' event per transition
+   *  of a physical zone. The twin aggregate 'engine' (min of L/R) and the
+   *  single-engine mirrored 'engineL'/'engineR' slots are not zones and
+   *  never emit. */
   refreshDamageStates(){
-    for(const k of Object.keys(this.health)){
+    for(const k of this.damageZones()){
       const next=damageStateOf(this.health[k]);
       if(next!==this.damageStates[k]){
         const from=this.damageStates[k];
@@ -106,19 +120,14 @@ class Flight{
     }
   }
   randomFault(){
-    // Include independent engines for twin airframes
-    const pool=this.isTwin()
-      ?['engineL','engineR','lwing','rwing','tipL','tipR','tail','gear','body']
-      :['engine','lwing','rwing','tipL','tipR','tail','gear','body'];
+    // Physical zones only (independent engines for twin airframes)
+    const pool=this.damageZones();
     const part=pool[(Math.random()*pool.length)|0];
     this.damage(part,0.3+Math.random()*0.35,'Simulated fault');
     return part;
   }
   worst(){
-    const keys=this.isTwin()
-      ?['engineL','engineR','lwing','rwing','tipL','tipR','tail','gear','body']
-      :DAMAGE_PARTS;
-    return Math.min(...keys.map(k=>this.health[k]));
+    return Math.min(...this.damageZones().map(k=>this.health[k]));
   }
   crash(reason){
     if(this.crashed)return;
