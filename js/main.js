@@ -12,6 +12,39 @@ const ENV={
 };
 const $=id=>document.getElementById(id);
 const SAVE_KEY='mac-settings-v2';
+// Cycle 3-2 stage A — particle budget by category (audit: measurement and
+// particle budget foundation, no visual change when undamaged). Caps sum to
+// the existing hard ceiling of 500; 'damage' has a protected reserve so a
+// decorative contrail can never expel damage smoke. When the adaptive
+// quality system lowers the total cap (existing presets/thresholds are
+// untouched), the damage reserve shrinks last.
+const PARTICLE_BUDGET={damage:260,vapour:40,contrail:200};
+const PARTICLE_TOTAL=500;
+function particleCaps(totalCap){
+  const total=Math.max(0,Math.min(PARTICLE_TOTAL,totalCap==null?PARTICLE_TOTAL:totalCap));
+  if(total>=PARTICLE_TOTAL)return {...PARTICLE_BUDGET};
+  const damage=Math.min(PARTICLE_BUDGET.damage,Math.round(total*0.62));
+  const vapour=Math.min(PARTICLE_BUDGET.vapour,Math.round(total*0.08));
+  return {damage,vapour,contrail:Math.max(0,total-damage-vapour)};
+}
+function countParticles(particles){
+  const counts={damage:0,vapour:0,contrail:0,total:particles.length};
+  for(const p of particles)if(p.cat in counts)counts[p.cat]++;
+  return counts;
+}
+// Truncation discards the OLDEST particles first (the previous code kept the
+// oldest and dropped the newly spawned ones). Non-damage categories are
+// shed before damage smoke when the total cap is exceeded.
+function enforceParticleBudget(particles,totalCap){
+  const caps=particleCaps(totalCap);
+  for(const cat of ['contrail','vapour','damage']){
+    let over=countParticles(particles)[cat]-caps[cat];
+    for(let i=0;i<particles.length&&over>0;){
+      if(particles[i].cat===cat){particles.splice(i,1);over--;}else i++;
+    }
+  }
+  return particles;
+}
 
 class Game{
   constructor(){
@@ -49,6 +82,18 @@ class Game{
     this.cam={off:[0,3,20],q:Q.id(),fov:60*DEG,pos:[0,0,0]};this.from=null;this.chaseQ=this.flight.q.slice();
     this.particles=[];this.acc=0;this.last=performance.now();this.time=0;this.instTimer=0;this.fps=60;this.scale=1;this.slow=0;
     this.objectives=[];this.toastTimer=0;this.cineSpot=null;this.crashTimer=0;
+    // Stage A measurement: lightweight counters always on; the overlay is
+    // only built with ?perf=1 so the normal experience is untouched.
+    this.perf={frameMs:16.7,worstMs:0,worstTimer:0,overlay:null,overlayTimer:0,
+      show:typeof location!=='undefined'&&/[?&]perf=1(?:&|$)/.test(location.search)};
+    if(this.perf.show){
+      const el=document.createElement('div');
+      el.id='perfOverlay';
+      el.style.cssText='position:fixed;top:8px;left:8px;z-index:99;pointer-events:none;'+
+        'font:12px/1.5 monospace;color:#b6ffb6;background:rgba(0,0,0,.55);'+
+        'padding:6px 8px;border-radius:6px;white-space:pre';
+      document.body.appendChild(el);this.perf.overlay=el;
+    }
     this.camVel=[0,0,0]; // smooth chase acceleration feel
     this.applySettings();this.bindUI();this.resize();this.show('menu');
     addEventListener('resize',()=>this.resize());
@@ -243,33 +288,50 @@ class Game{
   spawnParticles(dt,pos,q){
     const f=this.flight,model=this.model();
     const at=l=>V.add(pos,Q.rot(q,l));
-    const add=(p,vel,life,size,grow,col)=>{if(this.particles.length<500)this.particles.push({p,vel,life,max:life,size,grow,col});};
-    const worst=f.worst();
+    // Emission consults the per-category budget. A category at its cap
+    // recycles its own oldest particle instead of blocking new spawns, so
+    // fresh damage smoke always appears (stage A).
+    const caps=particleCaps(this.particleCap);
+    const counts=countParticles(this.particles);
+    const add=(cat,p,vel,life,size,grow,col)=>{
+      if(counts[cat]>=caps[cat]){
+        const old=this.particles.findIndex(x=>x.cat===cat);
+        if(old<0)return;
+        this.particles.splice(old,1);counts[cat]--;counts.total--;
+      }
+      this.particles.push({cat,p,vel,life,max:life,size,grow,col});
+      counts[cat]++;counts.total++;
+    };
     this.smokeAcc=(this.smokeAcc||0)+dt;
     while(this.smokeAcc>0.025){
       this.smokeAcc-=0.025;
+      this.contrailTick=!this.contrailTick;
       const j=()=>(Math.random()-0.5)*3;
       // Smoke from damaged engines: twin airframes emit from the affected nozzle only
       if(f.crashed){
-        add(at([j(),0.5,j()]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7]);
+        add('damage',at([j(),0.5,j()]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7]);
       }else if(f.isTwin()){
         const noz=model.nozzles;
-        if(f.health.engineL<0.7&&noz[0])add(at(noz[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineL+0.3)]);
-        if(f.health.engineR<0.7&&noz[1])add(at(noz[1]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineR+0.3)]);
+        if(f.health.engineL<0.7&&noz[0])add('damage',at(noz[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineL+0.3)]);
+        if(f.health.engineR<0.7&&noz[1])add('damage',at(noz[1]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineR+0.3)]);
       }else if(f.health.engine<0.7){
-        add(at(model.nozzles[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engine+0.3)]);
+        add('damage',at(model.nozzles[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engine+0.3)]);
       }
-      for(const [i,k] of [[0,'lwing'],[1,'rwing']])if(f.health[k]<0.55&&!f.crashed)add(at(V.mul(model.tips[i],0.7)),[j(),j(),j()],2,0.6,2.5,[0.45,0.45,0.47,0.4]);
-      if(f.health.tail<0.45&&!f.crashed)add(at([0,1.5,5]),[j(),j(),j()],2,0.7,2.5,[0.2,0.18,0.16,0.4]);
-      if(f.crashed&&Math.random()<0.5)add(at([j(),0,j()]),[j(),3+j(),j()],0.6,1.6,2,[1,0.45,0.08,0.8]);
-      // wingtip vapour under high load, and high-altitude contrails
+      for(const [i,k] of [[0,'lwing'],[1,'rwing']])if(f.health[k]<0.55&&!f.crashed)add('damage',at(V.mul(model.tips[i],0.7)),[j(),j(),j()],2,0.6,2.5,[0.45,0.45,0.47,0.4]);
+      if(f.health.tail<0.45&&!f.crashed)add('damage',at([0,1.5,5]),[j(),j(),j()],2,0.7,2.5,[0.2,0.18,0.16,0.4]);
+      if(f.crashed&&Math.random()<0.5)add('damage',at([j(),0,j()]),[j(),3+j(),j()],0.6,1.6,2,[1,0.45,0.08,0.8]);
+      // wingtip vapour under high load, and high-altitude contrails.
+      // Contrail rate/life reduced to fit its budget (audit stage A): emitted
+      // on alternate ticks with 5 s life — a twin now holds ~200 contrail
+      // particles instead of ~480, leaving the damage reserve intact.
       if(!f.crashed&&!f.onGround&&f.ias>90){
-        if(Math.abs(f.G)>4)for(const t of model.tips)add(at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6]);
-        if(f.pos[1]>7000)for(const t of model.nozzles)add(at(V.add(t,[0,0,4])),[0,0,0],6,1.5,2.5,[0.93,0.95,1,0.35]);
+        if(Math.abs(f.G)>4)for(const t of model.tips)add('vapour',at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6]);
+        if(f.pos[1]>7000&&this.contrailTick)for(const t of model.nozzles)add('contrail',at(V.add(t,[0,0,4])),[0,0,0],5,1.5,3,[0.93,0.95,1,0.35]);
       }
     }
     for(const p of this.particles){p.life-=dt;p.size+=p.grow*dt;p.p=V.add(p.p,V.mul(p.vel,dt));}
     this.particles=this.particles.filter(p=>p.life>0);
+    enforceParticleBudget(this.particles,this.particleCap);
   }
   // ---------- camera ----------
   updateCamera(dt,pos,q){
@@ -467,7 +529,15 @@ class Game{
     if(this.dead)return;
     requestAnimationFrame(n=>this.frame(n));
     try{
-      const dt=clamp((t-this.last)/1000,0,0.1);this.last=t;
+      const rawMs=t-this.last;
+      const dt=clamp(rawMs/1000,0,0.1);this.last=t;
+      // Stage A measurement: frame-time EMA + worst frame in the last second.
+      if(rawMs>0&&rawMs<1000){
+        this.perf.frameMs+=(rawMs-this.perf.frameMs)*0.05;
+        this.perf.worstMs=Math.max(this.perf.worstMs,rawMs);
+      }
+      this.perf.worstTimer+=dt;
+      if(this.perf.worstTimer>=1){this.perf.worstTimer=0;this.perf.worstMs=0;}
       this.time+=dt;
       if(this.state==='flying')this.simulate(dt);
       const f=this.flight;
@@ -494,6 +564,18 @@ class Game{
       }else this.hud.clear();
       this.sound.update(f,this.cam.cockpit,this.state==='flying');
       if(this.toastTimer>0){this.toastTimer-=dt;if(this.toastTimer<=0)$('toast').classList.remove('show');}
+      if(this.perf.overlay){
+        this.perf.overlayTimer-=dt;
+        if(this.perf.overlayTimer<=0){
+          this.perf.overlayTimer=0.25;
+          const c=countParticles(this.particles),caps=particleCaps(this.particleCap);
+          this.perf.overlay.textContent=
+            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${this.perf.worstMs.toFixed(1)}ms\n`+
+            `scale ${this.scale.toFixed(2)}  quality ${this.settings.quality}\n`+
+            `particles ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
+            `  damage ${c.damage}/${caps.damage}  vapour ${c.vapour}/${caps.vapour}  contrail ${c.contrail}/${caps.contrail}`;
+        }
+      }
     }catch(err){console.error(err);this.fatal('Simulator error: '+err.message);}
   }
   // Adaptive performance: drop resolution, then trees/particles under sustained low FPS.
@@ -521,7 +603,9 @@ class Game{
       }
     }
     if(this.particleCap&&this.particles.length>this.particleCap){
-      this.particles.length=this.particleCap;
+      // Shed oldest non-damage particles first (stage A budget); the
+      // adaptive presets and thresholds above are unchanged.
+      enforceParticleBudget(this.particles,this.particleCap);
     }
   }
 }
