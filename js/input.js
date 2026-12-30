@@ -1,0 +1,224 @@
+'use strict';
+/**
+ * Cycle 3 — Mobile + desktop input.
+ * Refined stick curve, deadzone and multi-touch reliability.
+ * Layout unchanged from Cycle 2 (recognisable controls).
+ */
+class Input{
+  constructor(dom){
+    this.keys={};
+    this.stick=[0,0];
+    this.rudder=0;
+    this.throttle=0;
+    this.brakeHeld=false;
+    this.boostHeld=false;
+    this.kb={pitch:0,roll:0,yaw:0};
+    this.look={yaw:0,pitch:0,zoom:1,dragging:false};
+    this.invert=false;
+    this.sensitivity=1;
+    this.deadzone=0.07;   // slightly larger, cleaner centre
+    this.on=()=>{};
+    this.dom=dom;
+    this._active={};
+
+    const codes={
+      KeyC:'camera',KeyG:'gear',Space:'pause',Escape:'pause',
+      KeyV:'airbrake',KeyR:'recenter',KeyH:'help',
+      KeyF:'fire',KeyT:'secondary',KeyB:'brake'
+    };
+    addEventListener('keydown',e=>{
+      if(e.target.closest&&e.target.closest('input,select,button'))return;
+      this.keys[e.code]=true;
+      if(codes[e.code]&&!e.repeat){e.preventDefault();this.on(codes[e.code]);}
+      else if(/^(Arrow|Key[WASDQEZXBF]|Shift|Control)/.test(e.code))e.preventDefault();
+    });
+    addEventListener('keyup',e=>{
+      this.keys[e.code]=false;
+      if(e.code==='Space')e.preventDefault();
+      if(e.code==='KeyB')this.brakeHeld=false;
+    });
+    addEventListener('blur',()=>this.release());
+
+    const bind=(el,handlers)=>{
+      if(!el)return;
+      let id=null;
+      el.addEventListener('pointerdown',e=>{
+        if(id!==null)return;
+        id=e.pointerId;
+        this._active[id]=el;
+        try{el.setPointerCapture(id);}catch(_){}
+        e.preventDefault();
+        handlers.down&&handlers.down(e);
+        handlers.move&&handlers.move(e);
+      });
+      el.addEventListener('pointermove',e=>{if(e.pointerId===id)handlers.move&&handlers.move(e);});
+      const stop=e=>{
+        if(e.pointerId!==id)return;
+        id=null;delete this._active[e.pointerId];
+        handlers.up&&handlers.up(e);
+      };
+      el.addEventListener('pointerup',stop);
+      el.addEventListener('pointercancel',stop);
+      el.addEventListener('lostpointercapture',stop);
+    };
+
+    // LEFT stick — pitch / roll
+    const pad=dom.stick,knob=dom.knob;
+    if(pad&&knob){
+      bind(pad,{
+        move:e=>{
+          const r=pad.getBoundingClientRect(),R=Math.min(r.width,r.height)*0.42;
+          let x=(e.clientX-r.left-r.width/2)/R;
+          let y=(e.clientY-r.top-r.height/2)/R;
+          const l=Math.hypot(x,y);if(l>1){x/=l;y/=l;}
+          const dz=this.deadzone;
+          const mag=Math.hypot(x,y);
+          if(mag<dz){x=0;y=0;}
+          else{
+            // Remap past deadzone for full range without a jump
+            const s=(mag-dz)/(1-dz)/mag;
+            x*=s;y*=s;
+          }
+          this.stick=[x,y];
+          knob.style.transform=`translate(${x*R}px,${y*R}px)`;
+        },
+        up:()=>{this.stick=[0,0];knob.style.transform='';}
+      });
+    }
+
+    // Throttle vertical slider
+    if(dom.throttle){
+      bind(dom.throttle,{
+        move:e=>{
+          const r=dom.throttle.getBoundingClientRect();
+          this.setThrottle(1-(e.clientY-r.top-12)/(r.height-24));
+        }
+      });
+    }
+
+    // Optional rudder
+    if(dom.rudder&&dom.rudderKnob){
+      bind(dom.rudder,{
+        move:e=>{
+          const r=dom.rudder.getBoundingClientRect();
+          this.rudder=clamp((e.clientX-r.left-r.width/2)/(r.width/2-18),-1,1);
+          dom.rudderKnob.style.left=(50+this.rudder*38)+'%';
+        },
+        up:()=>{this.rudder=0;dom.rudderKnob.style.left='50%';}
+      });
+    }
+
+    const holdBtn=(el,on,off)=>{
+      if(!el)return;
+      bind(el,{
+        down:()=>{on();el.classList.add('on','pressed');},
+        up:()=>{off();el.classList.remove('on','pressed');}
+      });
+    };
+    holdBtn(dom.brake,()=>{this.brakeHeld=true;},()=>{this.brakeHeld=false;});
+    holdBtn(dom.boost,()=>{this.boostHeld=true;},()=>{this.boostHeld=false;});
+
+    const tap=(el,action)=>{
+      if(!el)return;
+      el.addEventListener('pointerdown',e=>{
+        e.preventDefault();
+        el.classList.add('pressed');
+        this.on(action);
+        setTimeout(()=>el.classList.remove('pressed'),130);
+      });
+    };
+    tap(dom.fire,'fire');
+    tap(dom.secondary,'secondary');
+    tap(dom.gearBtn,'gear');
+    tap(dom.airbrakeBtn,'airbrake');
+    tap(dom.camBtn,'camera');
+    tap(dom.recenterBtn,'recenter');
+
+    // Camera look region
+    const lookZone=dom.lookZone||dom.view;
+    const pts=new Map();
+    let pinch=0;
+    if(lookZone){
+      lookZone.addEventListener('pointerdown',e=>{
+        if(e.target.closest&&e.target.closest('button'))return;
+        pts.set(e.pointerId,[e.clientX,e.clientY]);
+        try{lookZone.setPointerCapture(e.pointerId);}catch(_){}
+      });
+      lookZone.addEventListener('pointermove',e=>{
+        const p=pts.get(e.pointerId);if(!p)return;
+        if(pts.size===1){
+          this.look.dragging=true;
+          this.look.yaw-=(e.clientX-p[0])*0.0052*this.sensitivity;
+          this.look.pitch=clamp(this.look.pitch-(e.clientY-p[1])*0.0036*this.sensitivity,-1.15,1.15);
+        }
+        p[0]=e.clientX;p[1]=e.clientY;
+        if(pts.size===2){
+          const vals=[...pts.values()];
+          const d=Math.hypot(vals[0][0]-vals[1][0],vals[0][1]-vals[1][1]);
+          if(pinch)this.look.zoom=clamp(this.look.zoom*pinch/d,0.55,2.8);
+          pinch=d;
+        }
+      });
+      const lift=e=>{
+        pts.delete(e.pointerId);
+        if(pts.size<2)pinch=0;
+        if(!pts.size)this.look.dragging=false;
+      };
+      lookZone.addEventListener('pointerup',lift);
+      lookZone.addEventListener('pointercancel',lift);
+    }
+
+    const v=dom.view;
+    if(v&&v!==lookZone){
+      v.addEventListener('wheel',e=>{
+        e.preventDefault();
+        this.look.zoom=clamp(this.look.zoom*(1+Math.sign(e.deltaY)*0.1),0.55,2.8);
+      },{passive:false});
+      v.addEventListener('dblclick',()=>this.on('recenter'));
+    }
+  }
+
+  setThrottle(v){this.throttle=clamp(v,0,1);}
+  release(){
+    this.keys={};
+    this.stick=[0,0];
+    this.rudder=0;
+    this.brakeHeld=false;
+    this.boostHeld=false;
+    this.kb={pitch:0,roll:0,yaw:0};
+    if(this.dom.knob)this.dom.knob.style.transform='';
+    if(this.dom.rudderKnob)this.dom.rudderKnob.style.left='50%';
+    if(this.dom.brake)this.dom.brake.classList.remove('on','pressed');
+    if(this.dom.boost)this.dom.boost.classList.remove('on','pressed');
+  }
+
+  /**
+   * Response curve — soft centre, progressive authority toward edge.
+   * Cycle 3: less aggressive than Cycle 2 power curve so OFF feels predictable.
+   */
+  _curve(v){
+    const a=Math.abs(v);
+    // Blend linear + cubic for fine control near zero and strong edge authority
+    const shaped=a*0.35+Math.pow(a,2.1)*0.65;
+    return Math.sign(v)*shaped*this.sensitivity;
+  }
+
+  read(dt){
+    const k=this.keys,down=(...c)=>c.some(n=>k[n]);
+    const axis=(cur,target)=>cur+clamp(target-cur,-dt*(target?3.4:5.8),dt*(target?3.4:5.8));
+    this.kb.pitch=axis(this.kb.pitch,(down('KeyS','ArrowDown')?1:0)-(down('KeyW','ArrowUp')?1:0));
+    this.kb.roll=axis(this.kb.roll,(down('KeyD','ArrowRight')?1:0)-(down('KeyA','ArrowLeft')?1:0));
+    this.kb.yaw=axis(this.kb.yaw,(down('KeyE')?1:0)-(down('KeyQ')?1:0));
+    if(down('ShiftLeft','ShiftRight','KeyX'))this.setThrottle(this.throttle+dt*0.55);
+    if(down('ControlLeft','ControlRight','KeyZ'))this.setThrottle(this.throttle-dt*0.55);
+    if(down('KeyB'))this.brakeHeld=true;
+
+    const inv=this.invert?-1:1;
+    const pitch=clamp(this._curve(this.stick[1])+this.kb.pitch,-1,1)*inv;
+    const roll=clamp(this._curve(this.stick[0])+this.kb.roll,-1,1);
+    const yaw=clamp(this.rudder+this.kb.yaw,-1,1);
+    const boost=this.boostHeld||down('KeyF');
+
+    return{pitch,roll,yaw,throttle:this.throttle,brake:this.brakeHeld,boost};
+  }
+}
