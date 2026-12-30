@@ -17,15 +17,34 @@ const SAVE_KEY='mac-settings-v2';
 // the existing hard ceiling of 500; 'damage' has a protected reserve so a
 // decorative contrail can never expel damage smoke. When the adaptive
 // quality system lowers the total cap (existing presets/thresholds are
-// untouched), the damage reserve shrinks last.
+// untouched), cuts fall in strict priority order — contrail first, then
+// vapour, and the damage reserve only shrinks once both decorative
+// categories are already at zero (waterfall, never proportional). The
+// global limit is always respected: caps always sum to the total. Extreme
+// case: a total below the 260 reserve gives damage the whole budget and
+// zero to vapour/contrail (e.g. total 180 -> damage 180, vapour 0,
+// contrail 0); total 0 gives zero to every category.
 const PARTICLE_BUDGET={damage:260,vapour:40,contrail:200};
 const PARTICLE_TOTAL=500;
 function particleCaps(totalCap){
   const total=Math.max(0,Math.min(PARTICLE_TOTAL,totalCap==null?PARTICLE_TOTAL:totalCap));
-  if(total>=PARTICLE_TOTAL)return {...PARTICLE_BUDGET};
-  const damage=Math.min(PARTICLE_BUDGET.damage,Math.round(total*0.62));
-  const vapour=Math.min(PARTICLE_BUDGET.vapour,Math.round(total*0.08));
-  return {damage,vapour,contrail:Math.max(0,total-damage-vapour)};
+  let deficit=PARTICLE_TOTAL-total;
+  const contrail=Math.max(0,PARTICLE_BUDGET.contrail-deficit);
+  deficit-=PARTICLE_BUDGET.contrail-contrail;
+  const vapour=Math.max(0,PARTICLE_BUDGET.vapour-deficit);
+  deficit-=PARTICLE_BUDGET.vapour-vapour;
+  const damage=Math.max(0,PARTICLE_BUDGET.damage-deficit);
+  return {damage,vapour,contrail};
+}
+// Worst-frame measurement with a double buffer: worstCur accumulates the
+// current 1 s window while worstMs keeps the last COMPLETE window, so the
+// overlay can never read a just-reset zero. Displayed value is the max of
+// both, so a spike shows immediately and stays visible for a full window.
+function updateWorstFrame(perf,rawMs,dt){
+  if(rawMs>0&&rawMs<1000)perf.worstCur=Math.max(perf.worstCur,rawMs);
+  perf.worstTimer+=dt;
+  if(perf.worstTimer>=1){perf.worstTimer-=1;perf.worstMs=perf.worstCur;perf.worstCur=0;}
+  return Math.max(perf.worstMs,perf.worstCur);
 }
 function countParticles(particles){
   const counts={damage:0,vapour:0,contrail:0,total:particles.length};
@@ -84,7 +103,7 @@ class Game{
     this.objectives=[];this.toastTimer=0;this.cineSpot=null;this.crashTimer=0;
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
-    this.perf={frameMs:16.7,worstMs:0,worstTimer:0,overlay:null,overlayTimer:0,
+    this.perf={frameMs:16.7,worstMs:0,worstCur:0,worstTimer:0,overlay:null,overlayTimer:0,
       show:typeof location!=='undefined'&&/[?&]perf=1(?:&|$)/.test(location.search)};
     if(this.perf.show){
       const el=document.createElement('div');
@@ -531,13 +550,10 @@ class Game{
     try{
       const rawMs=t-this.last;
       const dt=clamp(rawMs/1000,0,0.1);this.last=t;
-      // Stage A measurement: frame-time EMA + worst frame in the last second.
-      if(rawMs>0&&rawMs<1000){
-        this.perf.frameMs+=(rawMs-this.perf.frameMs)*0.05;
-        this.perf.worstMs=Math.max(this.perf.worstMs,rawMs);
-      }
-      this.perf.worstTimer+=dt;
-      if(this.perf.worstTimer>=1){this.perf.worstTimer=0;this.perf.worstMs=0;}
+      // Stage A measurement: frame-time EMA + worst frame (double-buffered
+      // 1 s windows, see updateWorstFrame — never reset before display).
+      if(rawMs>0&&rawMs<1000)this.perf.frameMs+=(rawMs-this.perf.frameMs)*0.05;
+      updateWorstFrame(this.perf,rawMs,dt);
       this.time+=dt;
       if(this.state==='flying')this.simulate(dt);
       const f=this.flight;
@@ -570,7 +586,7 @@ class Game{
           this.perf.overlayTimer=0.25;
           const c=countParticles(this.particles),caps=particleCaps(this.particleCap);
           this.perf.overlay.textContent=
-            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${this.perf.worstMs.toFixed(1)}ms\n`+
+            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${Math.max(this.perf.worstMs,this.perf.worstCur).toFixed(1)}ms\n`+
             `scale ${this.scale.toFixed(2)}  quality ${this.settings.quality}\n`+
             `particles ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
             `  damage ${c.damage}/${caps.damage}  vapour ${c.vapour}/${caps.vapour}  contrail ${c.contrail}/${caps.contrail}`;
