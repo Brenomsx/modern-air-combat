@@ -26,7 +26,7 @@ const SAVE_KEY='mac-settings-v2';
 // contrail 0); total 0 gives zero to every category.
 const PARTICLE_BUDGET={damage:260,vapour:40,contrail:200};
 const PARTICLE_TOTAL=500;
-function particleCaps(totalCap){
+function particleCaps(totalCap,out){
   const total=Math.max(0,Math.min(PARTICLE_TOTAL,totalCap==null?PARTICLE_TOTAL:totalCap));
   let deficit=PARTICLE_TOTAL-total;
   const contrail=Math.max(0,PARTICLE_BUDGET.contrail-deficit);
@@ -34,16 +34,26 @@ function particleCaps(totalCap){
   const vapour=Math.max(0,PARTICLE_BUDGET.vapour-deficit);
   deficit-=PARTICLE_BUDGET.vapour-vapour;
   const damage=Math.max(0,PARTICLE_BUDGET.damage-deficit);
-  return {damage,vapour,contrail};
+  const caps=out||{damage:0,vapour:0,contrail:0};
+  caps.damage=damage;caps.vapour=vapour;caps.contrail=contrail;
+  return caps;
 }
 // Worst-frame measurement with a double buffer: worstCur accumulates the
 // current 1 s window while worstMs keeps the last COMPLETE window, so the
 // overlay can never read a just-reset zero. Displayed value is the max of
 // both, so a spike shows immediately and stays visible for a full window.
-function updateWorstFrame(perf,rawMs,dt){
-  if(rawMs>0&&rawMs<1000)perf.worstCur=Math.max(perf.worstCur,rawMs);
-  perf.worstTimer+=dt;
-  if(perf.worstTimer>=1){perf.worstTimer-=1;perf.worstMs=perf.worstCur;perf.worstCur=0;}
+// The window advances by REAL elapsed time (the raw rAF interval), never
+// by the simulation dt clamped to 0.1 s: during a severe FPS drop a
+// 150-300 ms frame counts in full and moves the window by its real
+// duration, so the 1 s window stays one real second.
+function updateWorstFrame(perf,rawMs){
+  if(!(rawMs>0))return Math.max(perf.worstMs,perf.worstCur);
+  if(rawMs>perf.worstCur)perf.worstCur=rawMs;
+  perf.worstTimer+=rawMs/1000;
+  if(perf.worstTimer>=1){
+    perf.worstTimer%=1;
+    perf.worstMs=perf.worstCur;perf.worstCur=0;
+  }
   return Math.max(perf.worstMs,perf.worstCur);
 }
 function countParticles(particles){
@@ -52,16 +62,34 @@ function countParticles(particles){
   return counts;
 }
 // Truncation discards the OLDEST particles first (the previous code kept the
-// oldest and dropped the newly spawned ones). Non-damage categories are
-// shed before damage smoke when the total cap is exceeded.
+// oldest and dropped the newly spawned ones). Each category is trimmed to
+// its own cap from the waterfall budget, so decorative categories are shed
+// before damage smoke when the total cap is exceeded.
+// Hot path (called every frame): ONE counting pass into locals, then ONE
+// in-place compaction pass — no countParticles() recounts, no splice()
+// shifting, and no temporary objects/arrays allocated per call (the caps
+// scratch object below is reused; enforce is never re-entered). The
+// monitor must not distort the measurement it reports on Android.
+const _capsScratch={damage:0,vapour:0,contrail:0};
 function enforceParticleBudget(particles,totalCap){
-  const caps=particleCaps(totalCap);
-  for(const cat of ['contrail','vapour','damage']){
-    let over=countParticles(particles)[cat]-caps[cat];
-    for(let i=0;i<particles.length&&over>0;){
-      if(particles[i].cat===cat){particles.splice(i,1);over--;}else i++;
-    }
+  const caps=particleCaps(totalCap,_capsScratch);
+  let overDamage=-caps.damage,overVapour=-caps.vapour,overContrail=-caps.contrail;
+  for(let i=0;i<particles.length;i++){
+    const cat=particles[i].cat;
+    if(cat==='damage')overDamage++;
+    else if(cat==='vapour')overVapour++;
+    else if(cat==='contrail')overContrail++;
   }
+  if(overDamage<=0&&overVapour<=0&&overContrail<=0)return particles;
+  let w=0;
+  for(let r=0;r<particles.length;r++){
+    const p=particles[r],cat=p.cat;
+    if(cat==='damage'&&overDamage>0){overDamage--;continue;}
+    if(cat==='vapour'&&overVapour>0){overVapour--;continue;}
+    if(cat==='contrail'&&overContrail>0){overContrail--;continue;}
+    particles[w++]=p;
+  }
+  particles.length=w;
   return particles;
 }
 
@@ -553,7 +581,7 @@ class Game{
       // Stage A measurement: frame-time EMA + worst frame (double-buffered
       // 1 s windows, see updateWorstFrame — never reset before display).
       if(rawMs>0&&rawMs<1000)this.perf.frameMs+=(rawMs-this.perf.frameMs)*0.05;
-      updateWorstFrame(this.perf,rawMs,dt);
+      updateWorstFrame(this.perf,rawMs);
       this.time+=dt;
       if(this.state==='flying')this.simulate(dt);
       const f=this.flight;
