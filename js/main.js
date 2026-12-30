@@ -40,21 +40,38 @@ function particleCaps(totalCap,out){
 }
 // Worst-frame measurement with a double buffer: worstCur accumulates the
 // current 1 s window while worstMs keeps the last COMPLETE window, so the
-// overlay can never read a just-reset zero. Displayed value is the max of
-// both, so a spike shows immediately and stays visible for a full window.
-// The window advances by REAL elapsed time (the raw rAF interval), never
-// by the simulation dt clamped to 0.1 s: during a severe FPS drop a
+// overlay can never read a just-reset zero. The candidate value is the max
+// of both, so a spike shows immediately and stays visible for a full
+// window. The window advances by REAL elapsed time (the raw rAF interval),
+// never by the simulation dt clamped to 0.1 s: during a severe FPS drop a
 // 150-300 ms frame counts in full and moves the window by its real
 // duration, so the 1 s window stays one real second.
+// Minimum display time: worstShown is the value the overlay displays and
+// worstShownAge is how long (real seconds) it has been on screen. A peak
+// is shown the moment it is registered, and no window closing may lower
+// the displayed value before it has been visible for at least 1 s — e.g.
+// a 1500 ms frame closes its window with worstTimer at 0.5, so a following
+// 500 ms frame closes the next window only 0.5 s later; without this hold
+// the 1500 spike would be replaced after just 500 ms on screen. A new
+// frame at or above the displayed value re-registers the peak and restarts
+// its display time; once the hold has expired, the displayed value falls
+// to the current candidate (and that value then gets its own 1 s).
 function updateWorstFrame(perf,rawMs){
-  if(!(rawMs>0))return Math.max(perf.worstMs,perf.worstCur);
+  if(!(rawMs>0))return perf.worstShown||Math.max(perf.worstMs,perf.worstCur);
+  perf.worstShownAge=(perf.worstShownAge||0)+rawMs/1000;
   if(rawMs>perf.worstCur)perf.worstCur=rawMs;
   perf.worstTimer+=rawMs/1000;
   if(perf.worstTimer>=1){
     perf.worstTimer%=1;
     perf.worstMs=perf.worstCur;perf.worstCur=0;
   }
-  return Math.max(perf.worstMs,perf.worstCur);
+  const candidate=Math.max(perf.worstMs,perf.worstCur),shown=perf.worstShown||0;
+  if(rawMs>=shown||candidate>shown){
+    perf.worstShown=Math.max(rawMs,candidate);perf.worstShownAge=0;
+  }else if(perf.worstShownAge>=1&&candidate<shown){
+    perf.worstShown=candidate;perf.worstShownAge=0;
+  }
+  return perf.worstShown;
 }
 function countParticles(particles){
   const counts={damage:0,vapour:0,contrail:0,total:particles.length};
@@ -131,7 +148,7 @@ class Game{
     this.objectives=[];this.toastTimer=0;this.cineSpot=null;this.crashTimer=0;
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
-    this.perf={frameMs:16.7,worstMs:0,worstCur:0,worstTimer:0,overlay:null,overlayTimer:0,
+    this.perf={frameMs:16.7,worstMs:0,worstCur:0,worstTimer:0,worstShown:0,worstShownAge:0,overlay:null,overlayTimer:0,
       show:typeof location!=='undefined'&&/[?&]perf=1(?:&|$)/.test(location.search)};
     if(this.perf.show){
       const el=document.createElement('div');
@@ -614,7 +631,7 @@ class Game{
           this.perf.overlayTimer=0.25;
           const c=countParticles(this.particles),caps=particleCaps(this.particleCap);
           this.perf.overlay.textContent=
-            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${Math.max(this.perf.worstMs,this.perf.worstCur).toFixed(1)}ms\n`+
+            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${this.perf.worstShown.toFixed(1)}ms\n`+
             `scale ${this.scale.toFixed(2)}  quality ${this.settings.quality}\n`+
             `particles ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
             `  damage ${c.damage}/${caps.damage}  vapour ${c.vapour}/${caps.vapour}  contrail ${c.contrail}/${caps.contrail}`;
