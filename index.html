@@ -282,14 +282,5 @@ body.touch-controls #topDesktopOps{display:none}
 <script src="js/hud.js"></script>
 <script src="js/input.js"></script>
 <script src="js/main.js"></script>
-<script>
-/* Temporary Cycle 3-2 stage 1 diagnostic panel: loaded ONLY with ?diag=1.
-   Without the parameter nothing is fetched and the game is unchanged. */
-if(new URLSearchParams(location.search).get('diag')==='1'){
-  var diagScript=document.createElement('script');
-  diagScript.src="js/diag.js";
-  document.body.appendChild(diagScript);
-}
-</script>
 </body>
 </html>
