@@ -119,6 +119,15 @@ class Flight{
       this.refreshDamageStates();
     }
   }
+  /** Ground-crew repair: restore every zone, resync engines, emit the
+   *  resulting damageState transitions once. Used by contact() when a
+   *  stopped aircraft is repaired on the apron/runway. */
+  repairAll(){
+    for(const k of Object.keys(this.health))this.health[k]=1;
+    this.syncEngineHealth();
+    this.refreshDamageStates();
+    this.emit('msg','Ground crew: aircraft repaired');
+  }
   randomFault(){
     // Physical zones only (independent engines for twin airframes)
     const pool=this.damageZones();
@@ -425,11 +434,8 @@ class Flight{
     if(paved&&Math.abs(gs)<0.5&&this.worst()<1&&this.throttle<0.1){
       this.repairTime=(this.repairTime||0)+dt;
       if(this.repairTime>4){
-        for(const k of Object.keys(this.health))this.health[k]=1;
-        this.syncEngineHealth();
-        this.refreshDamageStates();
+        this.repairAll();
         this.repairTime=0;
-        this.emit('msg','Ground crew: aircraft repaired');
       }
     }else this.repairTime=0;
   }
