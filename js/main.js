@@ -211,6 +211,10 @@ class Game{
     for(const ev of f.events.splice(0)){
       if(ev.type==='damage'){
         if(ev.data.amount>0.03){this.sound.thump(ev.data.amount*2);this.toast(`${ev.data.why}: ${DAMAGE_LABEL[ev.data.part]} damaged`);this.flash();}
+      }else if(ev.type==='damageState'){
+        // Classification only: announce a zone reaching critical/failed once.
+        if(!f.crashed&&(ev.data.to==='critical'||ev.data.to==='failed'))
+          this.toast(`${DAMAGE_LABEL[ev.data.part]} ${DAMAGE_STATE_LABEL[ev.data.to]}`);
       }else if(ev.type==='crash'){this.sound.thump(1.4);this.flash();this.crashTimer=1.8;this.camMode=1;this.blend=1;}
       else if(ev.type==='touchdown'){this.sound.thump(0.25+ev.data.sink*0.1);this.toast(`Touchdown: ${ev.data.rating} (${Math.round(ev.data.sink*196.85)} ft/min)`,5);}
       else if(ev.type==='gear'){this.sound.thump(0.3);this.toast(ev.data?'Gear down':'Gear up',1.5);}
@@ -344,7 +348,9 @@ class Game{
     for(const p of model.parts){
       if(flat===2&&!p.cockpit)continue; // cockpit view: only surfaces the pilot can see
       if(p.gear&&f.gear<0.03)continue;
-      if(p.detach&&f.health[p.zone]<0.3)continue;
+      // A tip disappears when the tip itself or its parent wing is badly
+      // damaged (parent-wing check preserves the Cycle 3-1 behaviour).
+      if(p.detach&&(f.health[p.zone]<0.3||f.health[p.zone==='tipL'?'lwing':'rwing']<0.3))continue;
       let rot=q,piv=p.pivot;
       if(p.ctrl)rot=Q.mul(q,Q.axis(p.axis,angles[p.ctrl]));
       if(p.gear)rot=Q.mul(q,Q.axis([1,0,0],(1-f.gear)*1.55));
