@@ -13,11 +13,28 @@ const PHYS={g:9.81,rho0:1.225,scaleHeight:8500,dt:1/120,
   maxAlpha:55*Math.PI/180,maxBeta:40*Math.PI/180};
 
 // Core damage zones. Twin aircraft additionally track engineL / engineR.
-const DAMAGE_PARTS=['engine','lwing','rwing','tail','gear'];
+//
+// Cycle 3-2 stage 1 (foundation only — no new physical consequences):
+// tipL/tipR are sub-zones of lwing/rwing used for identification and visuals.
+// lwing/rwing remain the main wing structure and the only wing zones read by
+// the flight model; tip health is never added on top of wing health, so tip
+// damage cannot double-count wing damage. If a later stage gives tips an
+// effect, it must come out of the parent wing's existing damage budget
+// (a share of the wing effect), not as an additional penalty.
+// body is the fuselage/cockpit zone, likewise identification/visual only here.
+const DAMAGE_PARTS=['engine','lwing','rwing','tipL','tipR','tail','gear','body'];
 const DAMAGE_LABEL={
   engine:'ENGINE',engineL:'L ENGINE',engineR:'R ENGINE',
-  lwing:'L WING',rwing:'R WING',tail:'TAIL',gear:'GEAR'
+  lwing:'L WING',rwing:'R WING',tipL:'L WINGTIP',tipR:'R WINGTIP',
+  tail:'TAIL',gear:'GEAR',body:'FUSELAGE'
 };
+// Discrete damage states derived from continuous health (0..1). Thresholds
+// match the colours the MFD silhouette already used (0.8 / 0.45), with 0.15
+// as the failure floor. States are classification only in stage 1.
+const DAMAGE_STATE_LABEL={ok:'OK',damaged:'DAMAGED',critical:'CRITICAL',failed:'FAILED'};
+function damageStateOf(health){
+  return health>0.8?'ok':health>0.45?'damaged':health>0.15?'critical':'failed';
+}
 
 class Flight{
   constructor(def,world,opts){
@@ -41,7 +58,10 @@ class Flight{
     this.stalled=false;this.crashed=false;this.crashReason='';this.time=0;this.airTime=air?5:0;
     // engine = aggregate (min of L/R for twin, single value otherwise)
     // engineL / engineR always present so UI and particles can read either form
-    this.health={engine:1,engineL:1,engineR:1,lwing:1,rwing:1,tail:1,gear:1};
+    this.health={engine:1,engineL:1,engineR:1,lwing:1,rwing:1,tipL:1,tipR:1,tail:1,gear:1,body:1};
+    // Discrete state per zone, kept in sync by refreshDamageStates().
+    this.damageStates={};
+    for(const k of Object.keys(this.health))this.damageStates[k]=damageStateOf(this.health[k]);
     this.shake=0;this.turb=[0,0,0];this.ctrl={pitch:0,roll:0,yaw:0};
     this.lastLanding=null;this.events=[];
     this.prev={pos:this.pos.slice(),q:this.q.slice()};
@@ -55,6 +75,17 @@ class Flight{
     }else{
       this.health.engineL=this.health.engine;
       this.health.engineR=this.health.engine;
+    }
+  }
+  /** Re-derive discrete states; emit one 'damageState' event per transition. */
+  refreshDamageStates(){
+    for(const k of Object.keys(this.health)){
+      const next=damageStateOf(this.health[k]);
+      if(next!==this.damageStates[k]){
+        const from=this.damageStates[k];
+        this.damageStates[k]=next;
+        this.emit('damageState',{part:k,from,to:next,health:this.health[k]});
+      }
     }
   }
   damage(part,amount,why){
@@ -71,20 +102,21 @@ class Flight{
     if(this.health[target]<before){
       this.shake=Math.min(1.5,this.shake+amount*1.6);
       this.emit('damage',{part:target,why,amount});
+      this.refreshDamageStates();
     }
   }
   randomFault(){
     // Include independent engines for twin airframes
     const pool=this.isTwin()
-      ?['engineL','engineR','lwing','rwing','tail','gear']
-      :['engine','lwing','rwing','tail','gear'];
+      ?['engineL','engineR','lwing','rwing','tipL','tipR','tail','gear','body']
+      :['engine','lwing','rwing','tipL','tipR','tail','gear','body'];
     const part=pool[(Math.random()*pool.length)|0];
     this.damage(part,0.3+Math.random()*0.35,'Simulated fault');
     return part;
   }
   worst(){
     const keys=this.isTwin()
-      ?['engineL','engineR','lwing','rwing','tail','gear']
+      ?['engineL','engineR','lwing','rwing','tipL','tipR','tail','gear','body']
       :DAMAGE_PARTS;
     return Math.min(...keys.map(k=>this.health[k]));
   }
@@ -93,6 +125,7 @@ class Flight{
     this.crashed=true;this.crashReason=reason;this.vel=[0,0,0];this.p=this.qr=this.r=0;this.shake=1.6;
     for(const k of Object.keys(this.health))this.health[k]=Math.min(this.health[k],0.15);
     this.syncEngineHealth();
+    this.refreshDamageStates();
     this.emit('crash',{why:reason});
   }
   toggleGear(){
@@ -385,6 +418,7 @@ class Flight{
       if(this.repairTime>4){
         for(const k of Object.keys(this.health))this.health[k]=1;
         this.syncEngineHealth();
+        this.refreshDamageStates();
         this.repairTime=0;
         this.emit('msg','Ground crew: aircraft repaired');
       }
