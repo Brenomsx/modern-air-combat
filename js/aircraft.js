@@ -117,7 +117,9 @@ function buildAircraft(R,def){
       mb.tri([s*0.62,W.y+0.1,tw?-5.6:-4.6],[s*W.rootX,W.y+0.1,W.rootLE+0.2],[s*(W.rootX+0.55),W.y+0.08,inner(W.rootX+0.55)+0.1],paint2,gloss,[0,1,0]);
       mb.tri([s*0.62,W.y+0.1,tw?-5.6:-4.6],[s*0.62,W.y+0.1,W.rootLE+1.5],[s*(W.rootX+0.55),W.y+0.08,inner(W.rootX+0.55)+0.1],paint2,gloss,[0,1,0]);
     });
-    part('tip'+s,{zone,cockpit:true,detach:true},mb=>{
+    // Wingtip is a sub-zone of its wing (identification/visual only in
+    // Cycle 3-2 stage 1); the parent wing zone keeps the flight-model effect.
+    part('tip'+s,{zone:s<0?'tipL':'tipR',cockpit:true,detach:true},mb=>{
       foil(mb,[{p:[s*W.midX,W.y,W.midLE],c:W.midC,t:0.17},{p:[s*W.tipX,W.y,W.tipLE],c:W.tipC,t:0.08}],[0,1,0],V.mul(paint,0.96),gloss);
       // wingtip rail, training store and nav light
       const x=s*(W.tipX+0.12);
