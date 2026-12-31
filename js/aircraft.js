@@ -44,7 +44,7 @@ function foil(mb,stations,nrm,col,mat){
 function buildAircraft(R,def){
   const paint=def.paint,paint2=def.paint2,dark=[0.07,0.08,0.09],metal=[0.34,0.32,0.30],white=[0.82,0.83,0.82];
   const gloss=[0.35,0],matte=[0.05,0],shiny=[0.9,0];
-  const parts=[];
+  const parts=[];const stubs=[];
   // zone: damage zone, pivot/axis/ctrl: animation, cockpit: visible from inside.
   // seed: deterministic per-part offset for the local damage pattern (stage
   // B), distinct for mirrored parts and small enough for mediump hashing.
@@ -124,7 +124,7 @@ function buildAircraft(R,def){
     });
     // Wingtip is a sub-zone of its wing (identification/visual only in
     // Cycle 3-2 stage 1); the parent wing zone keeps the flight-model effect.
-    part('tip'+s,{zone:s<0?'tipL':'tipR',cockpit:true,detach:true},mb=>{
+    part('tip'+s,{zone:s<0?'tipL':'tipR',cockpit:true,detach:true,center:[s*(W.midX+W.tipX)/2,W.y,(W.midLE+W.tipLE)/2+1]},mb=>{
       foil(mb,[{p:[s*W.midX,W.y,W.midLE],c:W.midC,t:0.17},{p:[s*W.tipX,W.y,W.tipLE],c:W.tipC,t:0.08}],[0,1,0],V.mul(paint,0.96),gloss);
       // wingtip rail, training store and nav light
       const x=s*(W.tipX+0.12);
@@ -134,11 +134,18 @@ function buildAircraft(R,def){
       for(const a of [-1,1])mb.tri([x+s*0.14,W.y,W.tipLE+1.3],[x+s*0.14,W.y,W.tipLE+1.9],[x+s*0.14+a*0.2,W.y+0.2,W.tipLE+1.95],paint2,matte,[0,1,0]);
       mb.box([x+s*0.02,W.y+0.09,W.tipLE+0.3],[0.09,0.09,0.18],s<0?[1,0.08,0.05]:[0.05,1,0.25],[0,1]);
     });
+    // Torn stub left behind when the tip separates (dark, jagged root).
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*W.midX,W.y,W.midLE],c:W.midC,t:0.17},{p:[s*(W.midX+0.38),W.y-0.03,W.midLE+0.34],c:W.midC*0.82,t:0.1}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'tipL':'tipR',mesh:R.mesh(mb),zone:s<0?'tipL':'tipR',seed:3.1+s});}
     const hz=W.rootLE+W.rootC-1.05, hz2=W.midLE+W.midC-0.8;
     const axis=V.norm([W.midX-W.rootX,0,s*(hz2-hz)]); // points toward +x along the hinge
-    part('flap'+s,{zone,cockpit:true,pivot:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2],axis,ctrl:s<0?'flapL':'flapR'},mb=>{
+    part('flap'+s,{zone,cockpit:true,pivot:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2],axis,ctrl:s<0?'flapL':'flapR',center:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2+0.45]},mb=>{
       foil(mb,[{p:[s*(W.rootX+0.1),W.y,hz+0.04],c:1.0,t:0.15},{p:[s*(W.midX-0.05),W.y,hz2+0.04],c:0.76,t:0.09}],[0,1,0],paint2,gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*(W.rootX+0.1),W.y,hz+0.04],c:1.0,t:0.15},{p:[s*(W.rootX+0.55),W.y-0.02,hz+0.3],c:0.8,t:0.09}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'flapL':'flapR',mesh:R.mesh(mb),zone,seed:4.2+s});}
     // underwing pylon
     part('pylon'+s,{zone,cockpit:false},mb=>{const x=s*(W.rootX+1.5),z=inner(W.rootX+1.5)+0.9;
       mb.box([x,W.y-0.28,z+0.5],[0.1,0.36,1.5],paint2,matte);
@@ -148,9 +155,12 @@ function buildAircraft(R,def){
     });
     // horizontal stabilator
     const hx=tw?1.75:0.8, hzz=tw?5.4:4.2;
-    part('stab'+s,{zone:'tail',cockpit:true,pivot:[s*hx,0,hzz+1.1],axis:[1,0,0],ctrl:s<0?'stabL':'stabR'},mb=>{
+    part('stab'+s,{zone:'tail',cockpit:true,pivot:[s*hx,0,hzz+1.1],axis:[1,0,0],ctrl:s<0?'stabL':'stabR',center:[s*(hx+1.1),0,hzz+1.4]},mb=>{
       foil(mb,[{p:[s*hx,0,hzz],c:tw?2.6:2.2,t:0.15},{p:[s*(hx+(tw?2.4:2.0)),tw?0:-0.15,hzz+(tw?2.0:1.7)],c:0.85,t:0.05}],[0,1,0],paint,gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*hx,0,hzz],c:tw?2.6:2.2,t:0.15},{p:[s*(hx+0.4),-0.02,hzz+0.35],c:1.9,t:0.09}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'stabL':'stabR',mesh:R.mesh(mb),zone:'tail',seed:5.3+s});}
   }
   // vertical stabilisers with hinged rudders
   for(const s of (tw?[-1,1]:[0])){
@@ -164,9 +174,12 @@ function buildAircraft(R,def){
     });
     const trail=h=>lerp(z0+3.0,z0+H*0.82+0.75,h/H); // fin trailing edge at height h
     const h0=at(0.2,trail(0.2)-0.04),h1=at(H-0.15,trail(H-0.15)-0.03);
-    part('rudder'+s,{zone:'tail',cockpit:true,pivot:V.lerp(h0,h1,0.5),axis:V.norm(V.sub(h1,h0)),ctrl:'rudder'},mb=>{
+    part('rudder'+s,{zone:'tail',cockpit:true,pivot:V.lerp(h0,h1,0.5),axis:V.norm(V.sub(h1,h0)),ctrl:'rudder',center:V.add(V.lerp(h0,h1,0.5),[0,0,0.35])},mb=>{
       foil(mb,[{p:h0,c:0.8,t:0.11},{p:h1,c:0.45,t:0.05}],side,V.mul(paint,0.9),gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:h0,c:0.35,t:0.11},{p:V.lerp(h0,h1,0.35),c:0.3,t:0.08}],side,[0.16,0.15,0.14],matte);
+     stubs.push({piece:'rudder',mesh:R.mesh(mb),zone:'tail',seed:6.4+s});}
   }
   // landing gear: each leg rotates forward about its pivot to retract
   const G=def.gearHeight;
@@ -191,7 +204,7 @@ function buildAircraft(R,def){
   for(const i of [1,3]){const g=glass[i];
     frame.loft([section(e[2]+g[0]-0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1),section(e[2]+g[0]+0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1)],()=>paint2,gloss,false);}
   parts.push({name:'frame',mesh:R.mesh(frame),zone:'body',pivot:[0,0,0],seed:1.7+parts.length*1.31});
-  return {parts,canopy:R.mesh(cm),def,
+  return {parts,stubs,canopy:R.mesh(cm),def,
     nozzles:tw?[[-0.72,0,8.45],[0.72,0,8.45]]:[[0,0.1,7.15]],
     tips:tw?[[-6.9,0.08,4],[6.9,0.08,4]]:[[-5,0.02,3],[5,0.02,3]]};
 }
