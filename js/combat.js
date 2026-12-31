@@ -104,6 +104,7 @@ class CombatSystem{
     this.resetWeapons();
     this.mission=null;this.difficulty='normal';
     this.lockTarget=null;this.lockProgress=0;this.lockState='none'; // none|acquiring|locked
+    this.lockRange=0;this.lockAngle=0;this.collisionCd=0;
     this.selected=null;this.threat=0;this.time=0;this.acc=0;
     this.score=0;this.kills=0;this.neutralized=0;this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
     this.wave=0;this.spawnTimer=0;this.missionTime=0;this.state='idle'; // idle|active|complete|failed
@@ -118,20 +119,35 @@ class CombatSystem{
   diff(){return COMBAT_DIFF[this.difficulty]||COMBAT_DIFF.normal;}
 
   // ---------- mission lifecycle ----------
+  // Single reset for every piece of per-run state, shared by startMission()
+  // and startFree() so a new mission, a retry, the next mission, free flight
+  // and the return to menu can never inherit counters, timers, targets,
+  // threats, projectiles or pending events from the previous run. Anything
+  // added to the mission lifecycle must be reset here, not at call sites.
+  // Deliberately NOT reset: this.time (monotonic clock; enemy lastHitAt is
+  // compared against it), this._id (unique enemy ids) and this.difficulty
+  // (player setting, re-applied by startMission).
+  resetRunState(){
+    this.enemies.length=0;
+    this.clearProjectiles();
+    this.resetWeapons();
+    this.clearLock();
+    this.events.length=0;
+    this.score=0;this.kills=0;this.neutralized=0;
+    this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
+    this.wave=0;this.spawnTimer=2.5;this.missionTime=0;this.endReason='';
+    this.waypoints=[];this.waypointIdx=0;
+    this.threat=0;this.acc=0;this.collisionCd=0;
+  }
   startFree(){
-    this.mission=null;this.state='idle';this.enemies.length=0;
-    this.clearProjectiles();this.resetWeapons();this.clearLock();
-    this.score=0;this.kills=0;this.shots=0;this.hits=0;this.missilesFired=0;
-    this.waypoints=[];this.threat=0;
+    this.mission=null;this.state='idle';
+    this.resetRunState();
   }
   startMission(id,difficulty,player){
     const def=MISSIONS.find(m=>m.id===id)||MISSIONS[0];
     this.mission=def;this.difficulty=COMBAT_DIFF[difficulty]?difficulty:'normal';
-    this.state='active';this.enemies.length=0;this.clearProjectiles();
-    this.resetWeapons();this.clearLock();
-    this.score=0;this.kills=0;this.shots=0;this.hits=0;this.missilesFired=0;
-    this.wave=0;this.missionTime=0;this.endReason='';this.threat=0;
-    this.waypoints=[];this.waypointIdx=0;
+    this.state='active';
+    this.resetRunState();
     if(def.type==='patrol'){
       // Patrol points around the island, clear of the highest terrain.
       this.waypoints=[[4200,1400,-4200],[-5200,1700,-2600],[-1800,1300,5200]]
@@ -142,10 +158,14 @@ class CombatSystem{
     return def;
   }
   clearProjectiles(){
-    for(const p of this.projectiles)p.active=false;
-    for(const m of this.missiles)m.active=false;
+    // Drop owner/target references too: a stale missile target must never
+    // keep a previous run's enemy (or its threat) alive.
+    for(const p of this.projectiles){p.active=false;p.owner=null;p.life=0;p.dmg=0;}
+    for(const m of this.missiles){m.active=false;m.owner=null;m.target=null;
+      m.life=0;m.lost=0;m.trail=0;}
   }
-  clearLock(){this.lockTarget=null;this.selected=null;this.lockProgress=0;this.lockState='none';}
+  clearLock(){this.lockTarget=null;this.selected=null;this.lockProgress=0;
+    this.lockState='none';this.lockRange=0;this.lockAngle=0;}
   objectiveText(){
     if(!this.mission)return 'Voo livre';
     const m=this.mission;
