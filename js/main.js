@@ -38,6 +38,11 @@ function particleCaps(totalCap,out){
   caps.damage=damage;caps.vapour=vapour;caps.contrail=contrail;
   return caps;
 }
+// Cycle 3-2 stage B: health -> visual char amount, unchanged mapping from
+// before (0 while ok above 0.8, ~0.39 at the damaged/critical boundary,
+// ~0.72 at failed, cap 0.85). Extracted pure so tests can pin the levels;
+// the shader turns this amount into localised coverage.
+function charAmount(health){return clamp((0.8-health)*1.1,0,0.85);}
 // Worst-frame measurement with a double buffer: worstCur accumulates the
 // current 1 s window while worstMs keeps the last COMPLETE window, so the
 // overlay can never read a just-reset zero. The candidate value is the max
@@ -480,10 +485,14 @@ class Game{
       let rot=q,piv=p.pivot;
       if(p.ctrl)rot=Q.mul(q,Q.axis(p.axis,angles[p.ctrl]));
       if(p.gear)rot=Q.mul(q,Q.axis([1,0,0],(1-f.gear)*1.55));
-      if(flat!==1){const h=p.zone in f.health?f.health[p.zone]:f.worst()*0.5+0.5;R.gl.uniform1f(R.lit.u.uChar,clamp((0.8-h)*1.1,0,0.85));}
+      if(flat!==1){const h=p.zone in f.health?f.health[p.zone]:f.worst()*0.5+0.5;
+        R.gl.uniform1f(R.lit.u.uChar,p.char===false?0:charAmount(h));
+        R.gl.uniform1f(R.lit.u.uCharSeed,p.seed||0);}
       R.draw(p.mesh,M4.compose(rot,V.add(rel,Q.rot(q,piv))));
     }
-    R.gl.uniform1f(R.lit.u.uChar,0);
+    // Never leak char state into terrain/city/shadow draws (beginLit also
+    // zeroes both, so this is belt and braces, as uChar already was).
+    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
   }
   render(dt,pos,q){
     const R=this.R,gl=R.gl,W=this.world,env=this.env,Qy=this.q,f=this.flight;
