@@ -3,10 +3,13 @@
 const VS_LIT=`
 attribute vec3 aPos;attribute vec3 aNrm;attribute vec3 aCol;attribute vec2 aMat;
 uniform mat4 uVP;uniform mat4 uModel;
-varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;
+varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
 void main(){
   vec4 w=uModel*vec4(aPos,1.0);
   vN=(uModel*vec4(aNrm,0.0)).xyz;vC=aCol;vM=aMat;vRel=w.xyz;
+  // aPos is already part-local (MeshBuilder subtracts the pivot), so damage
+  // marks computed from vLocal stay welded to the surface in flight.
+  vLocal=aPos;
   gl_Position=uVP*w;
 }`;
 const COMMON=`
@@ -27,8 +30,8 @@ vec3 applyFog(vec3 c,vec3 rel){
   return mix(c,uFogCol+uSunCol*s*0.25,clamp(f,0.0,1.0));
 }`;
 const FS_LIT=COMMON+`
-varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;
-uniform float uChar;uniform float uAlpha;uniform float uDetail;uniform float uFog;uniform float uFlat;
+varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
+uniform float uChar;uniform float uCharSeed;uniform float uAlpha;uniform float uDetail;uniform float uFog;uniform float uFlat;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -50,7 +53,27 @@ void main(){
   c+=uSunCol*pow(max(dot(n,h),0.0),40.0)*vM.x;
   c+=uSkyCol*pow(1.0-max(dot(n,v),0.0),4.0)*vM.x*0.6;
   c=mix(c,vC,vM.y);
-  c=mix(c,vec3(0.03,0.025,0.02),uChar*(0.45+0.5*vnoise(vRel.xz*2.3+vRel.y*3.1)));
+  // Cycle 3-2 stage B: localised damage in part-local space (never camera
+  // space, so marks cannot slide). uChar is 0 while health > 0.8 and caps
+  // at 0.85; a moving threshold over local noise makes coverage grow with
+  // damage instead of a uniform veil. Longitudinal stretch (low z
+  // frequency) suggests soot streaking along the airflow. The uniform
+  // branch means undamaged aircraft and all terrain pay no noise at all.
+  if(uChar>0.001){
+    vec2 lp=vec2(vLocal.x*1.4+vLocal.y*0.9,vLocal.z*0.55)+vec2(uCharSeed,uCharSeed*0.63);
+    float n=vnoise(lp);
+    float t=0.98-uChar*1.28;
+    float soot=smoothstep(t,t+0.18,n);
+    c=mix(c,vec3(0.03,0.025,0.02),soot*clamp(0.35+uChar,0.0,0.85));
+    // Exposed-metal scratches only from critical (health < 0.45, i.e.
+    // uChar > 0.385), full strength at the failed threshold.
+    float scratchAmt=clamp((uChar-0.385)/0.33,0.0,1.0);
+    if(scratchAmt>0.001){
+      vec2 sp=vec2((vLocal.x+vLocal.y*1.3)*9.0,vLocal.z*1.8)+vec2(uCharSeed*1.7,uCharSeed);
+      float scratch=smoothstep(0.78,0.92,vnoise(sp))*scratchAmt*(0.3+0.7*soot);
+      c=mix(c,vec3(0.55,0.56,0.58),scratch*0.35);
+    }
+  }
   if(uFog>0.5)c=applyFog(c,vRel);
   gl_FragColor=vec4(c,uAlpha);
 }`;
@@ -210,7 +233,7 @@ class Renderer{
   beginLit(e,cam,vp){
     const gl=this.gl,p=this.lit;this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);
-    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uAlpha,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
+    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);gl.uniform1f(p.u.uAlpha,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
   }
   draw(mesh,model){
     const gl=this.gl,p=this.lit;
