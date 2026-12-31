@@ -35,14 +35,14 @@ vec3 applyFog(vec3 c,vec3 rel){
 }`;
 const FS_LIT=COMMON+`
 varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
-uniform float uChar;uniform float uCharSeed;uniform float uAlpha;uniform float uDetail;uniform float uFog;uniform float uFlat;
+uniform float uChar;uniform float uCharSeed;uniform float uAlpha;uniform vec3 uTint;uniform float uDetail;uniform float uFog;uniform float uFlat;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 void main(){
   if(uFlat>0.5){gl_FragColor=vec4(0.02,0.03,0.05,uAlpha);return;}
   vec3 n=normalize(vN);
-  vec3 base=vC;
+  vec3 base=vC*uTint;
   if(uDetail>0.5){
     vec2 wp=mod(vRel.xz+uCam.xz+vec2(1937.0),4096.0);
     float d=length(vRel);
@@ -56,7 +56,7 @@ void main(){
   vec3 h=normalize(uSun+v);
   c+=uSunCol*pow(max(dot(n,h),0.0),40.0)*vM.x;
   c+=uSkyCol*pow(1.0-max(dot(n,v),0.0),4.0)*vM.x*0.6;
-  c=mix(c,vC,vM.y);
+  c=mix(c,vC*uTint,vM.y);
   // Cycle 3-2 stage B: localised damage in part-local space (never camera
   // space, so marks cannot slide). uChar is 0 while health > 0.8 and caps
   // at 0.85; a moving threshold over local noise makes coverage grow with
@@ -237,7 +237,7 @@ class Renderer{
   beginLit(e,cam,vp){
     const gl=this.gl,p=this.lit;this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);
-    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
+    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);if(p.u.uTint)gl.uniform3f(p.u.uTint,1,1,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
   }
   draw(mesh,model){
     const gl=this.gl,p=this.lit;
