@@ -3,19 +3,21 @@
 const VS_LIT=`
 attribute vec3 aPos;attribute vec3 aNrm;attribute vec3 aCol;attribute vec2 aMat;
 uniform mat4 uVP;uniform mat4 uModel;uniform float uWarp;
-// uCharSeed is shared with FS_LIT, where COMMON sets mediump as the default
-// float precision. The vertex stage defaults to highp, and GLSL ES 1.00
-// requires a shared uniform to have identical type AND precision in both
-// stages or linking fails ("Uniforms with the same name but different
-// type/precision"). Declare it mediump here to match; positions and
-// matrices keep the vertex default highp precision.
-uniform mediump float uCharSeed;
+// The crumple seed is deliberately a vertex-only uniform (uWarpSeed), NOT
+// shared with FS_LIT's uCharSeed. A uniform declared in both stages must
+// have identical type AND precision to link, and some Android drivers
+// (Adreno on the Galaxy S20 FE) reject the program even when the vertex
+// declaration is explicitly mediump to match the fragment default,
+// because mediump in the vertex stage is implemented at highp there.
+// Keeping separate names per stage removes the whole failure class on
+// every driver; both are fed the same per-part seed from JS.
+uniform float uWarpSeed;
 varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
 void main(){
   // Progressive crumple: vertices dent along their normal by a part-local
   // pattern. uWarp is 0 for intact parts and all terrain, so the common
   // case is bit-identical; marks (vLocal) stay welded to the surface.
-  vec3 lp=aPos+aNrm*uWarp*sin(aPos.z*2.1+uCharSeed*3.0)*sin(aPos.x*1.7+aPos.y*2.3+uCharSeed);
+  vec3 lp=aPos+aNrm*uWarp*sin(aPos.z*2.1+uWarpSeed*3.0)*sin(aPos.x*1.7+aPos.y*2.3+uWarpSeed);
   vec4 w=uModel*vec4(lp,1.0);
   vN=(uModel*vec4(aNrm,0.0)).xyz;vC=aCol;vM=aMat;vRel=w.xyz;
   // aPos is already part-local (MeshBuilder subtracts the pivot), so damage
@@ -202,8 +204,8 @@ class Renderer{
     const gl=canvas.getContext('webgl',{antialias,alpha:false,stencil:true,powerPreference:'high-performance'});
     if(!gl)throw new Error('WebGL is not available in this browser.');
     this.gl=gl;this.canvas=canvas;
-    this.lit=this.program(VS_LIT,FS_LIT);this.sky=this.program(VS_SKY,FS_SKY);this.sea=this.program(VS_SEA,FS_SEA);
-    this.bill=this.program(VS_BILL,FS_BILL);this.tex=this.program(VS_TEX,FS_TEX);
+    this.lit=this.program('lit',VS_LIT,FS_LIT);this.sky=this.program('sky',VS_SKY,FS_SKY);this.sea=this.program('sea',VS_SEA,FS_SEA);
+    this.bill=this.program('bill',VS_BILL,FS_BILL);this.tex=this.program('tex',VS_TEX,FS_TEX);
     this.skyBuf=this.buffer(new Float32Array([-1,-1,1,-1,1,1,-1,-1,1,1,-1,1]));
     const s=90000,ring=[];
     for(let i=0;i<32;i++){const a=i/32*6.2831853,b=(i+1)/32*6.2831853;
@@ -212,15 +214,15 @@ class Renderer{
     this.billData=new Float32Array(9*6*2600);this.billBuf=gl.createBuffer();
     this.puff=this.makePuff();
   }
-  program(vs,fs){
+  program(name,vs,fs){
     const gl=this.gl,p=gl.createProgram();
     for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
       const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
-      if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error('Shader: '+gl.getShaderInfoLog(s));
+      if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error('Shader['+name+'/'+(type===gl.VERTEX_SHADER?'vertex':'fragment')+']: '+gl.getShaderInfoLog(s));
       gl.attachShader(p,s);
     }
     gl.linkProgram(p);
-    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('Link: '+gl.getProgramInfoLog(p));
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('Link['+name+']: '+gl.getProgramInfoLog(p));
     const u={},a={};
     for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const n=gl.getActiveUniform(p,i).name;u[n]=gl.getUniformLocation(p,n);}
     for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_ATTRIBUTES);i++){const n=gl.getActiveAttrib(p,i).name;a[n]=gl.getAttribLocation(p,n);}
@@ -244,7 +246,7 @@ class Renderer{
   beginLit(e,cam,vp){
     const gl=this.gl,p=this.lit;this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);
-    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);if(p.u.uTint)gl.uniform3f(p.u.uTint,1,1,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
+    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarpSeed)gl.uniform1f(p.u.uWarpSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);if(p.u.uTint)gl.uniform3f(p.u.uTint,1,1,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
   }
   draw(mesh,model){
     const gl=this.gl,p=this.lit;
