@@ -438,9 +438,9 @@ class Game{
     enforceParticleBudget(this.particles,this.particleCap);
   }
   explosionFx(pos,big){
-    this.burst(pos,big?42:20,[1,0.5,0.1,0.95],big?46:30,big?1.1:0.7,big?2.4:1.4,'damage',2,0.25);
+    this.burst(pos,big?54:24,[1,0.5,0.1,0.95],big?46:30,big?1.1:0.7,big?2.4:1.4,'damage',2,0.25);
     this.burst(pos,big?26:12,[0.12,0.12,0.13,0.62],big?20:13,3.2,2.2,'damage',1,0.7);
-    this.burst(pos,big?16:8,[1,0.85,0.35,0.95],big?70:48,0.45,0.3,'damage',2,0);
+    this.burst(pos,big?22:10,[1,0.85,0.35,0.95],big?70:48,0.45,0.3,'damage',2,0);
     const d=V.len(V.sub(pos,this.flight.pos));
     if(this.sound.explosion)this.sound.explosion(clamp(1.15-d/2600,0.08,1));
     if(d<420)this.flash();
@@ -465,23 +465,26 @@ class Game{
         this.toast('ALVO TRAVADO — SEC/T para lançar',1.8);
       }else if(ev.type==='lockLost'){if(this.sound.lockTone)this.sound.lockTone(false);}
       else if(ev.type==='impact'){
-        this.burst(d.pos,5,[1,0.72,0.25,0.95],26,0.4,0.28,'damage',2);
+        this.burst(d.pos,9,[1,0.72,0.25,0.95],34,0.45,0.34,'damage',2);
         if(d.enemy&&this.sound.hitMarker)this.sound.hitMarker();
       }else if(ev.type==='enemyHit'){
         if(d.amount>0.12)this.toast('Impacto: '+DAMAGE_LABEL[d.zone],1.4);
       }else if(ev.type==='playerHit'){
-        this.flash();this.sound.thump(0.8);
+        this.flash();this.sound.thump(0.95);this.flight.shake=Math.min(1.4,this.flight.shake+0.4);
+        if(navigator.vibrate)navigator.vibrate(35);
         this.toast('Atingido: '+DAMAGE_LABEL[d.zone],2);
       }else if(ev.type==='explosion'){
         this.explosionFx(d.pos,!!d.final);
       }else if(ev.type==='missileTrail'){
         const m=d.missile;
         this.particles.push({cat:'damage',prio:0,p:m.pos.slice(),
-          vel:V.mul(m.vel,0.12),life:0.9,max:0.9,size:0.5,grow:1.6,
+          vel:V.mul(m.vel,0.1),life:1.15,max:1.15,size:0.68,grow:2.1,
           col:[0.92,0.94,0.96,0.5]});
         enforceParticleBudget(this.particles,this.particleCap);
       }else if(ev.type==='kill'){
-        this.explosionFx(d.enemy.flight.pos,false);
+        this.explosionFx(d.enemy.flight.pos,true);
+        if(V.len(V.sub(d.enemy.flight.pos,this.flight.pos))<900)
+          this.flight.shake=Math.min(1.2,this.flight.shake+0.22);
         this.toast(d.score>0?`ABATE CONFIRMADO +${d.score}`:'Hostil neutralizado',3);
         if(this.sound.objective)this.sound.objective();
         this.renderMission();
@@ -725,6 +728,13 @@ class Game{
           if(f.detached[i===0?'tipL':'tipR'])continue;
           add('vapour',at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6],0);
         }
+        // Speed streaks: sparse vapour-budget motes rushing past at high
+        // IAS / afterburner — peripheral speed cue, hard-capped by budget.
+        if(f.ias>235&&(this.contrailTick||f.boosting)){
+          const side=Q.rot(q,[1,0,0]),upv=Q.rot(q,[0,1,0]),sgn=Math.random()<0.5?-1:1;
+          const off=V.add(V.mul(side,sgn*(5+Math.random()*8)),V.mul(upv,(Math.random()-0.5)*7));
+          add('vapour',at(off),V.mul(f.vel,0.82),0.4,0.16,0.05,[0.95,0.97,1,0.32],0);
+        }
         if(f.pos[1]>7000&&this.contrailTick)for(const t of model.nozzles)
           add('contrail',at(V.add(t,[0,0,4])),[0,0,0],5,1.5,3,[0.93,0.95,1,0.35],0);
       }
@@ -754,24 +764,26 @@ class Game{
       off=Q.rot(q,d.eye);
       if(!look.dragging){look.yaw*=Math.exp(-dt*0.5);look.pitch*=Math.exp(-dt*0.5);}
       rot=Q.mul(q,Q.mul(Q.axis([0,1,0],clamp(look.yaw,-2.6,2.6)),Q.axis([1,0,0],look.pitch)));
-      fov=clamp(66*look.zoom,40,85)*DEG;
+      fov=clamp((67+clamp(f.ias/70,0,9))*look.zoom,42,88)*DEG;
     }else if(this.camMode===1){
       // Chase: lagged follow, banks with aircraft, mild acceleration push
-      const chaseSpeed=f.onGround?3.2:clamp(3.8+f.ias/400,3.8,6.5);
+      const chaseSpeed=f.onGround?3.4:clamp(5.2+f.ias/300,5.2,8.6); // tighter follow, less swim
       this.chaseQ=Q.slerp(this.chaseQ,q,1-Math.exp(-dt*chaseSpeed));
       const orbit=Q.mul(Q.axis([0,1,0],look.yaw),Q.axis([1,0,0],look.pitch));
       const base=Q.mul(this.chaseQ,orbit);
       const speedFactor=1+clamp(f.ias/1400,0,0.35);
       const gPull=clamp((f.G-1)*0.35,-0.6,1.2);
-      const dist=(d.twin?24:20)*look.zoom*speedFactor;
+      const dist=(d.twin?22:18.5)*look.zoom*speedFactor;
       // lag camera offset slightly opposite to velocity for speed sensation
       const desired=[0,dist*(0.18+gPull*0.04),dist];
       this.camVel=this.camVel||desired.slice();
-      for(let i=0;i<3;i++)this.camVel[i]+=(desired[i]-this.camVel[i])*(1-Math.exp(-dt*4.5));
+      for(let i=0;i<3;i++)this.camVel[i]+=(desired[i]-this.camVel[i])*(1-Math.exp(-dt*7));
       off=Q.rot(base,this.camVel);
       const target=Q.rot(base,[0,1.6+gPull*0.3,-5.5]);
       rot=Q.look(V.sub(target,off),Q.rot(base,[0,1,0]));
-      fov=clamp((58+clamp(f.ias/80,0,12))*look.zoom,42,78)*DEG;
+      // Speed FOV: wider with IAS plus an afterburner/acceleration kick.
+      const accelKick=clamp((f.ias-(this._prevIas||f.ias))*0.12,0,4);
+      fov=clamp((60+clamp(f.ias/52,0,16)+(f.boosting||f.spool>0.88?3.5:0)+accelKick)*look.zoom,44,84)*DEG;
     }else{
       // cinematic: fixed fly-by positions while airborne, slow orbit on the ground
       if(f.tas<45){
@@ -797,6 +809,7 @@ class Game{
     let cpos=V.add(pos,off);
     if(!cockpit){const g=Math.max(0,this.world.height(cpos[0],cpos[2]))+1.5;if(cpos[1]<g)cpos[1]=g;}
     // Controlled shake: impacts, buffet, high-G, AB — reduced in cockpit for readability
+    this._prevIas=f.ias;
     const buffet=this.state==='flying'
       ?f.shake+(f.stalled&&!f.onGround?0.28:0)+Math.max(0,f.G-4)*0.035
         +(f.spool>0.86?0.025:0)+(f.boosting?0.04:0)+Math.abs(f.turb[1])*0.01
@@ -953,7 +966,7 @@ class Game{
       if(!pr.active)continue;
       const rel=V.sub(pr.pos,eye),d=V.len(rel);
       if(d>9000)continue;
-      glow.push({p:rel,s:clamp(d*0.004,0.35,2.6),
+      glow.push({p:rel,s:clamp(d*0.005,0.45,3.2),
         c:pr.owner==='player'?[1,0.82,0.35,0.95]:[1,0.35,0.2,0.95]});
     }
     for(const m of this.combat.missiles){
@@ -966,7 +979,7 @@ class Game{
     }
     if(this.combat.muzzle>0&&!cam.cockpit){
       const mp=V.add(pos,Q.rot(q,[0,-0.25,-5.2]));
-      glow.push({p:V.sub(mp,eye),s:1.5*this.combat.muzzle,c:[1,0.8,0.4,0.9*this.combat.muzzle]});
+      glow.push({p:V.sub(mp,eye),s:2.1*this.combat.muzzle,c:[1,0.8,0.4,0.9*this.combat.muzzle]});
     }
     for(const p of this.particles){
       const k=p.life/p.max,fire=p.col[0]>0.9&&p.col[2]<0.3;
@@ -977,7 +990,7 @@ class Game{
       for(const [ni,n] of model.nozzles.entries()){
         const engHealth=f.isTwin()?(ni===0?f.health.engineL:f.health.engineR):f.health.engine;
         const abN=engHealth>0.45?ab:0;
-        for(let i=0;i<9&&abN>0;i++){const l=i*0.42*(0.9+Math.random()*0.2);
+        for(let i=0;i<13&&abN>0;i++){const l=i*0.46*(0.9+Math.random()*0.25);
           glow.push({p:V.sub(V.add(pos,Q.rot(q,V.add(n,[0,0,l-0.2]))),eye),s:0.55-i*0.035,
             c:[1,i<3?0.75:0.4,i<3?0.55:0.12+(i%3===0?0.5:0),abN*(0.75-i*0.065)]});}
         glow.push({p:V.sub(V.add(pos,Q.rot(q,V.add(n,[0,0,-0.6]))),eye),s:0.6,c:[1,0.45,0.15,0.15+f.spool*0.35]});
@@ -1081,6 +1094,9 @@ class Game{
         this.particleCap=500;
       }
     }
+    // Adaptive combat density: fewer simultaneous hostiles when the
+    // frame budget is struggling, full pressure when it recovers.
+    this.combat.perfCap=this.scale<=0.7?3:(this.fps<35?4:5);
     if(this.particleCap&&this.particles.length>this.particleCap){
       // Shed oldest non-damage particles first (stage A budget); the
       // adaptive presets and thresholds above are unchanged.
