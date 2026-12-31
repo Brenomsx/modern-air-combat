@@ -2,7 +2,14 @@
 // Minimal WebGL1 renderer: lit geometry, sky, ocean, billboards, textured panels.
 const VS_LIT=`
 attribute vec3 aPos;attribute vec3 aNrm;attribute vec3 aCol;attribute vec2 aMat;
-uniform mat4 uVP;uniform mat4 uModel;uniform float uWarp;uniform float uCharSeed;
+uniform mat4 uVP;uniform mat4 uModel;uniform float uWarp;
+// uCharSeed is shared with FS_LIT, where COMMON sets mediump as the default
+// float precision. The vertex stage defaults to highp, and GLSL ES 1.00
+// requires a shared uniform to have identical type AND precision in both
+// stages or linking fails ("Uniforms with the same name but different
+// type/precision"). Declare it mediump here to match; positions and
+// matrices keep the vertex default highp precision.
+uniform mediump float uCharSeed;
 varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
 void main(){
   // Progressive crumple: vertices dent along their normal by a part-local
