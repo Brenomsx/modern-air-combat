@@ -89,9 +89,16 @@ class Cockpit{
     poly([[170,182],[183,230],[183,305],[157,305],[157,230]],col('body'));
     // Inner wing = main structure; outer segment = wingtip sub-zone.
     poly([[157,236],[112,268],[112,297],[157,290]],col('lwing'));poly([[183,236],[228,268],[228,297],[183,290]],col('rwing'));
-    poly([[112,268],[80,290],[80,302],[112,297]],col('tipL'));poly([[228,268],[260,290],[260,302],[228,297]],col('tipR'));
+    // A separated tip is absent from the silhouette, not merely red.
+    if(f.detached&&f.detached.tipL)poly([[112,268],[96,282],[96,294],[112,297]],'#3a2020');
+    else poly([[112,268],[80,290],[80,302],[112,297]],col('tipL'));
+    if(f.detached&&f.detached.tipR)poly([[228,268],[244,282],[244,294],[228,297]],'#3a2020');
+    else poly([[228,268],[260,290],[260,302],[228,297]],col('tipR'));
     poly([[157,292],[126,322],[214,322],[183,292]],col('tail'));
-    g.fillStyle=col('engine');g.fillRect(160,306,20,22);
+    if(f.isTwin&&f.isTwin()){g.fillStyle=col('engineL');g.fillRect(156,306,11,22);
+      g.fillStyle=col('engineR');g.fillRect(173,306,11,22);}
+    else{g.fillStyle=col('engine');g.fillRect(160,306,20,22);}
+    if(f.fireLevel&&f.fireLevel()>0.05)text('FIRE',170,196,24,'#ff5348');
     for(const [x,y] of [[170,205],[146,286],[194,286]]){g.fillStyle=f.gear>0.95?col('gear'):'#22333c';g.beginPath();g.arc(x,y,6,0,7);g.fill();}
     text(f.gear>0.95?'GEAR DN':f.gear<0.05?'GEAR UP':'GEAR ··',52,186,18,f.gear>0.95?'#4be08a':'#7f9aa6');
     text('THR '+Math.round(f.throttle*100),286,186,18);
@@ -135,8 +142,9 @@ class Cockpit{
     const engOn=(typeof f.isTwin==='function'&&f.isTwin())
       ?(f.health.engineL<0.7||f.health.engineR<0.7)
       :f.health.engine<0.7;
+    const fireOn=f.fireLevel&&f.fireLevel()>0.05;
     const lamps=[['STALL',warnings.stall,'#ff4238'],['PULL UP',warnings.pull,'#ff4238'],['ENGINE',engOn,'#ffb02e'],['STRUCT',Math.min(f.health.lwing,f.health.rwing,f.health.tipL,f.health.tipR,f.health.tail,f.health.body)<0.7,'#ffb02e'],
-      ['GEAR',warnings.gear,'#ffb02e'],['BRAKE',f.brake,'#4be08a'],['SPD BRK',f.airbrake,'#4be08a'],['A/B',ab,'#4be08a']];
+      ['GEAR',warnings.gear,'#ffb02e'],['FIRE',fireOn,'#ff4238'],['BRAKE',f.brake,'#4be08a'],['A/B',ab,'#4be08a']];
     lamps.forEach(([t,on,c],i)=>{g.fillStyle=on?c:'#131c21';g.fillRect(i*128+4,344,120,38);text(t,i*128+64,364,21,on?'#06100a':'#46606c');});
     this.R.texture(this.canvas,this.tex);
   }
