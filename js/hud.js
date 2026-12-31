@@ -252,7 +252,11 @@ class Hud{
     };
     if(warnings.pull)alert('PULL UP',C.warn);
     if(warnings.stall)alert('STALL',C.warn);
+    if(f.fireLevel&&f.fireLevel()>0.05)alert('FIRE',C.warn);
     if(warnings.gear)alert('GEAR',C.caut);
+    if(Math.min(f.health.lwing,f.health.rwing)<0.45)
+      alert(f.health.lwing<f.health.rwing?'L WING':'R WING',C.caut);
+    else if(f.health.tail<0.45)alert('TAIL',C.caut);
 
     const twin=typeof f.isTwin==='function'&&f.isTwin();
     const eng=twin?Math.min(f.health.engineL,f.health.engineR):f.health.engine;
