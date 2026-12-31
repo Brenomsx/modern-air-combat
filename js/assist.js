@@ -24,17 +24,17 @@ const ASSIST={
   off:{
     rollStab:0, coord:0, damp:0, stallHelp:0, damageComp:0,
     releaseSnap:0,     // no auto-centre
-    inputSmooth:0.028  // very short tau — consistency, not lag
+    inputSmooth:0.016  // very short tau — consistency, not lag
   },
   low:{
     rollStab:0.28, coord:0.42, damp:0.22, stallHelp:0.28, damageComp:0.35,
     releaseSnap:0.40,
-    inputSmooth:0.032
+    inputSmooth:0.019
   },
   high:{
     rollStab:0.68, coord:0.72, damp:0.42, stallHelp:0.62, damageComp:0.7,
     releaseSnap:0.78,
-    inputSmooth:0.038
+    inputSmooth:0.023
   }
 };
 
@@ -67,7 +67,7 @@ class FlightAssist{
     if(this._sp===0&&this._sr===0&&(Math.abs(pitch)>0.02||Math.abs(roll)>0.02)){
       this._sp=pitch;this._sr=roll;
     }else{
-      const tau=Math.max(0.018,cfg.inputSmooth);
+      const tau=Math.max(0.012,cfg.inputSmooth);
       const k=1-Math.exp(-dt/tau);
       this._sp+=(pitch-this._sp)*k;
       this._sr+=(roll-this._sr)*k;
