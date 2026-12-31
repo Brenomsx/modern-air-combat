@@ -20,22 +20,24 @@
  */
 
 const COMBAT_DIFF={
-  easy:{label:'FÁCIL',reaction:0.55,aimDeg:9,spread:0.017,burst:0.8,pause:1.2,
-    fireRange:1500,damage:0.55,evade:0.35,aggression:0.55,missiles:false,scoreMul:1},
-  normal:{label:'NORMAL',reaction:0.35,aimDeg:7,spread:0.010,burst:1.1,pause:0.8,
-    fireRange:1900,damage:0.8,evade:0.6,aggression:0.8,missiles:false,scoreMul:1.5},
-  hard:{label:'DIFÍCIL',reaction:0.2,aimDeg:5,spread:0.007,burst:1.3,pause:0.6,
-    fireRange:2300,damage:1.05,evade:0.85,aggression:1,missiles:true,scoreMul:2.2}
+  // Combat-feel overhaul: quicker reactions, longer bursts, shorter
+  // pauses and earlier firing solutions — pressure without unfair damage.
+  easy:{label:'FÁCIL',reaction:0.4,aimDeg:8,spread:0.018,burst:1.0,pause:0.9,
+    fireRange:1750,damage:0.55,evade:0.45,aggression:0.7,missiles:false,scoreMul:1,aliveCap:3},
+  normal:{label:'NORMAL',reaction:0.25,aimDeg:7.5,spread:0.011,burst:1.4,pause:0.55,
+    fireRange:2400,damage:0.8,evade:0.7,aggression:0.95,missiles:false,scoreMul:1.5,aliveCap:4},
+  hard:{label:'DIFÍCIL',reaction:0.15,aimDeg:6,spread:0.008,burst:1.7,pause:0.4,
+    fireRange:2600,damage:1.05,evade:0.9,aggression:1.15,missiles:true,scoreMul:2.2,aliveCap:6}
 };
 
 const MISSIONS=[
   {id:'intercept',name:'1 · INTERCEPTAÇÃO',type:'destroy',kills:2,waves:1,perWave:2,
    time:0,desc:'Dois caças hostis se aproximam da ilha. Decole em voo, trave o alvo, derrube os dois e volte inteiro.'},
-  {id:'defense',name:'2 · DEFESA DA BASE',type:'destroy',kills:4,waves:2,perWave:2,
+  {id:'defense',name:'2 · DEFESA DA BASE',type:'destroy',kills:4,waves:2,perWave:3,
    time:360,desc:'Duas ondas atacam a base aérea. Derrube 4 hostis antes que o tempo acabe.'},
   {id:'patrol',name:'3 · PATRULHA ARMADA',type:'patrol',kills:2,waves:1,perWave:2,
    time:420,waypoints:3,desc:'Passe pelos 3 pontos de patrulha sobre a ilha e derrube os 2 interceptadores que vão aparecer.'},
-  {id:'waves',name:'4 · CÉU HOSTIL',type:'destroy',kills:6,waves:3,perWave:2,
+  {id:'waves',name:'4 · CÉU HOSTIL',type:'destroy',kills:6,waves:3,perWave:3,
    time:0,desc:'Três ondas seguidas, cada vez mais agressivas. Sobreviva e limpe o céu.'}
 ];
 
@@ -109,7 +111,7 @@ class CombatSystem{
     this.score=0;this.kills=0;this.neutralized=0;this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
     this.wave=0;this.spawnTimer=0;this.missionTime=0;this.state='idle'; // idle|active|complete|failed
     this.waypoints=[];this.waypointIdx=0;this.endReason='';
-    this._id=1;
+    this._id=1;this.perfCap=5; // adaptive ceiling set by the shell from frame budget
   }
   resetWeapons(){
     this.cannonAmmo=650;this.cannonHeat=0;this.overheated=false;this.cannonTimer=0;
@@ -135,9 +137,9 @@ class CombatSystem{
     this.events.length=0;
     this.score=0;this.kills=0;this.neutralized=0;
     this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
-    this.wave=0;this.spawnTimer=2.5;this.missionTime=0;this.endReason='';
+    this.wave=0;this.spawnTimer=1.0;this.missionTime=0;this.endReason='';
     this.waypoints=[];this.waypointIdx=0;
-    this.threat=0;this.acc=0;this.collisionCd=0;
+    this.threat=0;this.acc=0;this.collisionCd=0;this.reinforceTimer=0;
   }
   startFree(){
     this.mission=null;this.state='idle';
@@ -183,18 +185,22 @@ class CombatSystem{
     this.wave++;
     const diff=this.diff();
     let count=this.mission.perWave+(this.difficulty==='hard'&&this.wave>1?1:0);
-    count=Math.min(count,MAX_ENEMIES-this.aliveEnemies().length);
+    // Scalable pressure: never exceed difficulty cap, the shell's adaptive
+    // performance cap, or the hard pool ceiling.
+    const cap=Math.min(MAX_ENEMIES,diff.aliveCap||4,this.perfCap||5);
+    count=Math.min(count,Math.max(0,cap-this.aliveEnemies().length));
+    if(count<=0){this.wave--;return 0;} // cap full: do not consume the wave
     const fwd=Q.rot(player.q,[0,0,-1]);
     const side=Q.rot(player.q,[1,0,0]);
     for(let i=0;i<count;i++){
       const type=(this.wave+i)%2?'vanta':'kestrel';
-      const dist=4400+i*650;
-      const off=(i-(count-1)/2)*900;
+      const dist=3300+i*520; // merge in seconds, not half a minute
+      const off=(i-(count-1)/2)*760;
       const pos=V.add(player.pos,V.add(V.mul(fwd,dist),V.mul(side,off)));
       pos[1]=clamp(player.pos[1]+(i%2?260:-140),650,4200);
       pos[1]=Math.max(pos[1],this.world.height(pos[0],pos[2])+520);
       const heading=Math.atan2(player.pos[0]-pos[0],-(player.pos[2]-pos[2]));
-      this.spawnEnemy(type,pos,heading,185);
+      this.spawnEnemy(type,pos,heading,228);
     }
     if(count>0)this.emit('wave',{wave:this.wave,count});
   }
@@ -256,8 +262,8 @@ class CombatSystem{
       const fwd=Q.rot(player.q,[0,0,-1]);
       const ang=Math.acos(clamp(V.dot(V.mul(rel,1/Math.max(d,1)),fwd),-1,1));
       const inCone=d>250&&d<8500&&ang<0.62;          // ~35° seeker cone
-      if(inCone)this.lockProgress=clamp(this.lockProgress+dt/1.15,0,1);
-      else this.lockProgress=clamp(this.lockProgress-dt*0.55,0,1);
+      if(inCone)this.lockProgress=clamp(this.lockProgress+dt/0.85,0,1);
+      else this.lockProgress=clamp(this.lockProgress-dt*0.4,0,1);
       this.lockTarget=this.selected;
       this.lockState=this.lockProgress>=1?'locked':(this.lockProgress>0.04?'acquiring':'none');
       this.lockRange=d;this.lockAngle=ang;
@@ -276,8 +282,8 @@ class CombatSystem{
     const dir=V.norm(V.add(aimDir,[(Math.random()-0.5)*2*spread,
       (Math.random()-0.5)*2*spread,(Math.random()-0.5)*2*spread]));
     p.active=true;p.owner=owner;p.pos=muzzle;
-    p.vel=V.add(flight.vel,V.mul(dir,880));
-    p.life=3.2;p.dmg=dmg;
+    p.vel=V.add(flight.vel,V.mul(dir,980));
+    p.life=2.9;p.dmg=dmg;
     return true;
   }
   launchMissile(owner,flight,target){
@@ -291,18 +297,18 @@ class CombatSystem{
     return true;
   }
   playerWeapons(dt,player,controls){
-    this.cannonTimer-=dt;this.missileTimer-=dt;this.muzzle=Math.max(0,this.muzzle-dt*9);
+    this.cannonTimer-=dt;this.missileTimer-=dt;this.muzzle=Math.max(0,this.muzzle-dt*14);
     // Heat: sustained fire overheats, forcing short bursts (arcade pacing).
-    this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.3:0.38),0,1);
+    this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.36:0.46),0,1);
     if(this.overheated&&this.cannonHeat<0.35)this.overheated=false;
     if(controls.fire&&!player.crashed){
       while(this.cannonTimer<=0){
-        this.cannonTimer+=1/11;                       // ~660 rounds/min
+        this.cannonTimer+=1/14;                       // ~840 rounds/min, heat rule unchanged in spirit
         if(this.cannonAmmo<=0||this.overheated)break;
         const fwd=Q.rot(player.q,[0,0,-1]);
-        if(this.fireCannon('player',player,fwd,0.0045,1)){
+        if(this.fireCannon('player',player,fwd,0.0038,1)){
           this.cannonAmmo--;this.shots++;
-          this.cannonHeat=clamp(this.cannonHeat+0.055,0,1);
+          this.cannonHeat=clamp(this.cannonHeat+0.042,0,1);
           if(this.cannonHeat>=1)this.overheated=true;
           this.muzzle=1;
           this.emit('shot',{owner:'player'});
@@ -313,7 +319,7 @@ class CombatSystem{
       if(this.lockState==='locked'&&this.lockTarget&&!this.lockTarget.dead
          &&this.missileAmmo>0&&this.missileTimer<=0){
         if(this.launchMissile('player',player,this.lockTarget)){
-          this.missileAmmo--;this.missilesFired++;this.missileTimer=0.9;
+          this.missileAmmo--;this.missilesFired++;this.missileTimer=0.75;
         }
       }else{
         this.emit('missileDenied',{reason:this.missileAmmo<=0?'ammo':
@@ -323,7 +329,7 @@ class CombatSystem{
     // Slow arcade resupply so a long mission never soft-locks.
     if(!this.mission||this.state==='active'){
       if(this.missileAmmo<4)this.missileReload+=dt;
-      if(this.missileReload>45){this.missileReload=0;
+      if(this.missileReload>35){this.missileReload=0;
         if(this.missileAmmo<4){this.missileAmmo++;this.emit('resupply',{what:'missile'});}}
       if(this.cannonAmmo<120)this.cannonAmmo=Math.min(650,this.cannonAmmo+dt*9);
     }
@@ -342,7 +348,7 @@ class CombatSystem{
     if(e.integrity<0.52||f.health.engine<=0.12||f.health.body<0.3){e.state='retreat';}
     else if(this.shouldEvade(e,missileInbound||playerAiming||e.hitFlash>0,diff,dt)){
       if(e.state!=='evade'){e.evadeDir=Math.random()<0.5?-1:1;
-        e.evadeTimer=1.6+Math.random()*1.4;e.evadeCd=4.5;}
+        e.evadeTimer=1.25+Math.random()*1.1;e.evadeCd=3.2;}
       e.state='evade';
     }else if(e.state==='evade'&&e.evadeTimer>0){/* keep evading */}
     else if(dist>diff.fireRange*1.7)e.state='intercept';
@@ -382,17 +388,17 @@ class CombatSystem{
     }else{
       // Pursuit with lead; offset the aim point so enemies weave and do not
       // fly a perfect rail into the player (break-off when too close).
-      const weave=Math.sin(this.time*0.7+e.seed)*150*(1.1-diff.aggression*0.5)*clamp((dist-700)/1800,0.25,1);
+      const weave=Math.sin(this.time*1.05+e.seed)*130*(1.15-diff.aggression*0.45)*clamp((dist-700)/1800,0.25,1);
       const side=Q.rot(player.q,[1,0,0]);
       aim=dist<2600?leadPoint(f.pos,f.vel,player.pos,player.vel,300):player.pos.slice();
       aim=V.add(aim,V.mul(side,weave));
-      if(dist<420){ // overshoot break: climb away and come back around
+      if(dist<520){ // overshoot break: climb away and come back around
         aim=V.add(f.pos,V.add(Q.rot(f.q,[e.evadeDir*1800,700,0]),[0,0,0]));
       }
-      const desiredSpeed=dist>2600?292:dist>900?228:190;
+      const desiredSpeed=dist>2600?338:dist>900?275:222;
       input.throttle=clamp(0.62+(desiredSpeed-f.tas)/110,0.2,1);
       if(f.tas>desiredSpeed+38)input.airbrake=true;
-      if(dist>1200)input.boost=true;
+      if(dist>900)input.boost=true;
     }
     // Terrain floor: never dive into the island.
     const ground=Math.max(0,this.world.height(f.pos[0],f.pos[2]));
@@ -405,13 +411,13 @@ class CombatSystem{
     const yawErr=Math.atan2(local[0],-local[2]);
     const pitchErr=Math.atan2(local[1],Math.hypot(local[0],local[2]));
     const eul=Q.toEuler(f.q);
-    const maxBank=(0.92+0.38*speedCap)*(e.integrity<0.6?0.72:1);
-    const desiredBank=clamp(yawErr*1.35,-maxBank,maxBank);
-    input.roll=clamp((desiredBank-eul.phi)*2.1,-1,1);
+    const maxBank=(1.05+0.45*speedCap)*(e.integrity<0.6?0.72:1);
+    const desiredBank=clamp(yawErr*1.65,-maxBank,maxBank);
+    input.roll=clamp((desiredBank-eul.phi)*3.4,-1,1);
     // Pull through the bank to actually turn; climb/dive toward the aim.
     const bankPull=Math.abs(Math.sin(eul.phi))*0.38*clamp((f.ias-115)/70,0,1);
-    const pitchCap=0.23+0.2*speedCap;   // difficulty = how hard they pull
-    input.pitch=clamp(pitchErr*1.15+bankPull*0.58
+    const pitchCap=0.4+0.34*speedCap;   // difficulty = how hard they pull (was a passive 0.23-0.43)
+    input.pitch=clamp(pitchErr*1.6+bankPull*0.8
       +clamp((aim[1]-f.pos[1])/850-f.vel[1]/175,-0.3,0.3),-0.45,pitchCap);
     // Hard terrain floor: pull up regardless of the pursuit geometry.
     const agl=f.pos[1]-ground;
@@ -421,7 +427,7 @@ class CombatSystem{
     if(f.ias<140)input.pitch=Math.min(input.pitch,0.16);
     if(f.ias<110&&agl>520)input.pitch=Math.min(input.pitch,0.02);  // avoid AI stall suicide
     if(f.ias>330)input.throttle=Math.min(input.throttle,0.55);
-    input.yaw=clamp(yawErr*0.35,-0.5,0.5);
+    input.yaw=clamp(yawErr*0.45,-0.6,0.6);
     // Damaged enemies genuinely fly worse: less authority, lower speed.
     if(e.integrity<0.65){input.pitch*=0.75;input.roll*=0.8;
       input.throttle=Math.min(input.throttle,0.82);}
@@ -434,7 +440,7 @@ class CombatSystem{
     if(e.dead||e.state==='retreat'||e.state==='evade')return;
     const rel=V.sub(player.pos,f.pos),dist=V.len(rel);
     const fwd=Q.rot(f.q,[0,0,-1]);
-    const aim=leadPoint(f.pos,f.vel,player.pos,player.vel,880);
+    const aim=leadPoint(f.pos,f.vel,player.pos,player.vel,980);
     const aimDir=V.norm(V.sub(aim,f.pos));
     const ang=Math.acos(clamp(V.dot(fwd,aimDir),-1,1));
     const canFire=dist>260&&dist<diff.fireRange&&ang<diff.aimDeg*DEG
@@ -443,7 +449,7 @@ class CombatSystem{
       e.burst+=dt;
       e.fireTimer=(e.fireTimer||0)-dt;
       while(e.fireTimer<=0){
-        e.fireTimer+=1/9;
+        e.fireTimer+=1/11;
         if(this.fireCannon(e,f,aimDir,diff.spread,diff.damage))
           this.emit('shot',{owner:e});
       }
@@ -452,7 +458,7 @@ class CombatSystem{
     // Hard difficulty: occasional guided missile from behind the player.
     if(diff.missiles&&e.missileCd<=0&&dist>900&&dist<5200&&ang<0.3&&e.integrity>0.6){
       const behind=V.dot(Q.rot(player.q,[0,0,-1]),V.mul(rel,1/dist))>0.25;
-      if(behind&&this.launchMissile(e,f,'player'))e.missileCd=16+Math.random()*8;
+      if(behind&&this.launchMissile(e,f,'player'))e.missileCd=13+Math.random()*7;
     }
   }
 
@@ -460,7 +466,7 @@ class CombatSystem{
   damageEnemy(e,zone,amount,owner){
     if(e.dead)return;
     e.flight.damage(zone,amount,'Impacto');
-    e.lastHitBy=owner;e.lastHitAt=this.time;e.hitFlash=0.5;
+    e.lastHitBy=owner;e.lastHitAt=this.time;e.hitFlash=0.35;
     e.integrity=integrityOf(e.flight);
     this.emit('enemyHit',{enemy:e,zone,amount});
     const f=e.flight;
@@ -568,14 +574,14 @@ class CombatSystem{
       if(seekerAng>1.05)m.lost+=dt;else m.lost=Math.max(0,m.lost-dt*2);
       if(m.lost>0.45)m.life=Math.min(m.life,2.5);
       const aim=leadPoint(m.pos,m.vel,targetFlight.pos,targetFlight.vel,Math.max(speed,320));
-      const desired=V.mul(V.norm(V.sub(aim,m.pos)),Math.min(680,speed+340*dt));
-      const turn=m.lost>0.45?0:2.6;                 // rad/s-ish steering gain
+      const desired=V.mul(V.norm(V.sub(aim,m.pos)),Math.min(760,speed+470*dt));
+      const turn=m.lost>0.45?0:3.2;                 // rad/s-ish steering gain
       const dv=V.sub(desired,m.vel);
       const maxDv=turn*Math.max(speed,200)*dt;
       const dvLen=V.len(dv);
       m.vel=V.add(m.vel,dvLen>maxDv?V.mul(dv,maxDv/dvLen):dv);
       m.pos=V.add(m.pos,V.mul(m.vel,dt));
-      if(m.trail<=0){m.trail=0.03;this.emit('missileTrail',{missile:m});}
+      if(m.trail<=0){m.trail=0.022;this.emit('missileTrail',{missile:m});}
       const ground=Math.max(0,this.world.height(m.pos[0],m.pos[2]));
       if(m.pos[1]<ground+1){
         m.active=false;this.emit('explosion',{pos:m.pos.slice(),small:true});
@@ -620,12 +626,16 @@ class CombatSystem{
           this.checkMissionEnd();
         }
       }
-      // Next wave when the sky is clear and kills remain.
-      if(this.state==='active'&&this.aliveEnemies().length===0
-         &&this.kills+this.neutralized<this.mission.kills){
+      // Wave pacing: next wave quickly when the sky clears, and overlap
+      // the following wave while one hostile remains so the fight never
+      // goes quiet waiting for a lone straggler (caps still respected).
+      const aliveN=this.aliveEnemies().length;
+      const remaining=this.mission.kills-(this.kills+this.neutralized);
+      if(this.state==='active'&&remaining>0
+         &&(aliveN===0||(aliveN<=1&&this.wave<this.mission.waves))){
         this.spawnTimer-=dt;
-        if(this.spawnTimer<=0){this.spawnTimer=2.5;this.spawnWave(player);}
-      }else this.spawnTimer=2.5;
+        if(this.spawnTimer<=0){this.spawnTimer=0.8;this.spawnWave(player);}
+      }else this.spawnTimer=aliveN===0?0.8:1.6;
     }
     this.playerWeapons(dt,player,controls||{});
     this.updateLock(dt,player);
@@ -654,7 +664,7 @@ class CombatSystem{
         }
         e.stateTime+=PHYS.dt;
         e.decideTimer-=PHYS.dt;
-        if(e.decideTimer<=0){e.decideTimer=0.12;this.aiDecide(e,player,0.12);}
+        if(e.decideTimer<=0){e.decideTimer=0.08;this.aiDecide(e,player,0.08);}
         const raw=this.aiControl(e,player,PHYS.dt);
         const input=e.assist.process(raw,e.flight,PHYS.dt);
         e.flight.airbrake=!!raw.airbrake;
