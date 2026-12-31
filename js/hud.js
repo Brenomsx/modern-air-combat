@@ -157,7 +157,7 @@ class Hud{
         }
         // Cannon lead reticle.
         if(dist<2600){
-          const lead=leadPoint(f.pos,f.vel,e.flight.pos,e.flight.vel,880);
+          const lead=leadPoint(f.pos,f.vel,e.flight.pos,e.flight.vel,980);
           const lp=project(lead);
           if(lp){g.strokeStyle=C.prim;g.beginPath();g.arc(lp[0],lp[1],7*u,0,Math.PI*2);g.stroke();
             line(lp[0]-11*u,lp[1],lp[0]-4*u,lp[1],1.4);line(lp[0]+4*u,lp[1],lp[0]+11*u,lp[1],1.4);}
