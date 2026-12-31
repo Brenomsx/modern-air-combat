@@ -21,7 +21,14 @@ const PHYS={g:9.81,rho0:1.225,scaleHeight:8500,dt:1/120,
 // damage cannot double-count wing damage. If a later stage gives tips an
 // effect, it must come out of the parent wing's existing damage budget
 // (a share of the wing effect), not as an additional penalty.
-// body is the fuselage/cockpit zone, likewise identification/visual only here.
+// body is the fuselage/cockpit zone.
+// Integrated damage update: a wingtip now contributes a bounded share
+// (18%) of its parent wing's effectiveness — wingEff = wing*(0.82+0.18*tip)
+// — so losing a tip is perceptible but never double-counts wing damage:
+// a destroyed wing is 0 with or without its tip, an intact wing with a
+// lost tip keeps 82%. Fire is a recoverable state, never an automatic
+// sentence: it can be starved/blown out (see updateFire) and the aircraft
+// always keeps enough authority to attempt a landing.
 const DAMAGE_PARTS=['engine','lwing','rwing','tipL','tipR','tail','gear','body'];
 const DAMAGE_LABEL={
   engine:'ENGINE',engineL:'L ENGINE',engineR:'R ENGINE',
@@ -35,6 +42,26 @@ const DAMAGE_STATE_LABEL={ok:'OK',damaged:'DAMAGED',critical:'CRITICAL',failed:'
 function damageStateOf(health){
   return health>0.8?'ok':health>0.45?'damaged':health>0.15?'critical':'failed';
 }
+// Effective wing health including the tip's bounded share of the parent
+// wing budget (see header). Pure, so assist/visuals/tests share one rule.
+function wingEff(wing,tip){return clamp(wing*(0.82+0.18*clamp(tip,0,1)),0,1);}
+// Smoke severity level from health: 0 none, 1 light, 2 intense, 3 critical.
+function smokeLevel(health){return health>0.7?0:health>0.45?1:health>0.15?2:3;}
+// Detachable pieces and the structural condition that tears each one off.
+// Tips go when the tip or its parent wing fails; control surfaces only
+// near total structural failure of their parent zone, so a merely critical
+// aircraft keeps its surfaces (drooped/fluttering) and stays landable.
+const DETACH_RULES=[
+  {piece:'tipL',zone:'tipL',parent:'lwing',at:0.15},
+  {piece:'tipR',zone:'tipR',parent:'rwing',at:0.15},
+  {piece:'flapL',zone:'lwing',parent:'lwing',at:0.08},
+  {piece:'flapR',zone:'rwing',parent:'rwing',at:0.08},
+  {piece:'stabL',zone:'tail',parent:'tail',at:0.08},
+  {piece:'stabR',zone:'tail',parent:'tail',at:0.08},
+  {piece:'rudder',zone:'tail',parent:'tail',at:0.08}
+];
+// Zones that can burn. Gear/tips smoke but do not sustain flame.
+const FIRE_ZONES=['engine','engineL','engineR','lwing','rwing','body'];
 
 class Flight{
   constructor(def,world,opts){
@@ -67,6 +94,12 @@ class Flight{
     this.damageStates={};
     for(const k of this.damageZones())this.damageStates[k]=damageStateOf(this.health[k]);
     this.shake=0;this.turb=[0,0,0];this.ctrl={pitch:0,roll:0,yaw:0};
+    // Integrated damage state (all zero/false when intact, so the undamaged
+    // aircraft flies exactly as before): fire intensity 0..1 per zone,
+    // detached pieces, flutter severity, per-engine surge factor.
+    this.fire={engine:0,engineL:0,engineR:0,lwing:0,rwing:0,body:0};
+    this.detached={tipL:false,tipR:false,flapL:false,flapR:false,stabL:false,stabR:false,rudder:false};
+    this.flutter=0;this.surgeL=1;this.surgeR=1;this.collisionCooldown=0;
     this.lastLanding=null;this.events=[];
     this.prev={pos:this.pos.slice(),q:this.q.slice()};
     this.repairTime=0;
@@ -104,11 +137,14 @@ class Flight{
   }
   damage(part,amount,why){
     if(this.crashed)return;
-    // Map generic 'engine' hits: twin gets a random side, single uses aggregate
-    let target=part;
+    if(!Number.isFinite(amount)||amount<=0)return;
+    amount=Math.min(amount,1);
+    // An unspecified 'engine' hit on a twin is split across both engines
+    // instead of landing on a random side: located hits name engineL/R.
     if(part==='engine'&&this.isTwin()){
-      target=Math.random()<0.5?'engineL':'engineR';
+      this.damage('engineL',amount/2,why);this.damage('engineR',amount/2,why);return;
     }
+    const target=part;
     if(!(target in this.health))return;
     const before=this.health[target];
     this.health[target]=Math.max(0,before-amount*(this.opts.damageScale??1));
@@ -117,6 +153,69 @@ class Flight{
       this.shake=Math.min(1.5,this.shake+amount*1.6);
       this.emit('damage',{part:target,why,amount});
       this.refreshDamageStates();
+      this.checkDetach();
+    }
+  }
+  /** Tear off pieces whose structural condition is met; one event each. */
+  checkDetach(){
+    if(this.crashed||this.onGround)return;
+    for(const r of DETACH_RULES){
+      if(this.detached[r.piece])continue;
+      if(this.health[r.zone]<=r.at||this.health[r.parent]<=r.at){
+        this.detached[r.piece]=true;
+        this.shake=Math.min(1.5,this.shake+0.45);
+        this.emit('detach',{piece:r.piece,zone:r.zone});
+      }
+    }
+  }
+  /** Worst current fire intensity (0 when nothing burns). */
+  fireLevel(){
+    let m=0;for(const k of FIRE_ZONES)if(this.fire[k]>m)m=this.fire[k];
+    return m;
+  }
+  /**
+   * Fire model — recoverable by design, never an automatic sentence.
+   * Ignition/growth: a critical-or-worse zone (health <= 0.45) can burn;
+   * engine fire is fed by throttle, wing/body fire by fuel at low airflow.
+   * Suppression: cutting the throttle starves an engine fire; fast airflow
+   * (IAS > 150, e.g. a dive) blows flames out, faster still with the
+   * throttle cut. While burning, damage progresses slowly (a full fire
+   * takes roughly a minute to destroy its zone) so the pilot always has a
+   * real window to suppress it and land. Repaired zones cannot burn.
+   */
+  updateFire(dt){
+    const h=this.health;
+    for(const k of FIRE_ZONES){
+      if(this.isTwin()?(k==='engine'):(k==='engineL'||k==='engineR')){this.fire[k]=0;continue;}
+      const health=h[k],cur=this.fire[k];
+      let next=cur;
+      if(this.crashed){next=Math.min(1,cur+dt*0.2);}
+      else if(health>0.45){next=Math.max(0,cur-dt*0.8);}
+      else{
+        const severity=(0.45-health)/0.45;              // 0 at critical, 1 at zero
+        const isEngine=k.indexOf('engine')===0;
+        const fed=isEngine?this.throttle>0.3:this.ias<170;
+        const blown=this.ias>150&&(isEngine?this.throttle<0.5:true);
+        const starved=isEngine&&this.throttle<0.2;
+        if(starved||blown)next=cur-dt*(starved&&blown?0.45:0.3);
+        else if(fed)next=cur+dt*(0.1+0.3*severity)*(cur>0?1:0.55);
+        else next=cur-dt*0.08;
+        if(this.onGround&&this.tas<2)next=cur-dt*0.5;
+      }
+      next=clamp(next,0,1);
+      if(cur<0.25&&next>=0.25)this.emit('fire',{zone:k,on:true});
+      if(cur>=0.05&&next<0.05&&!this.crashed)this.emit('fire',{zone:k,on:false});
+      this.fire[k]=next;
+      // Slow progressive damage while burning (direct write: damage()
+      // would emit an event and shake every substep).
+      if(next>0.25&&!this.crashed){
+        const before=h[k];
+        h[k]=Math.max(0,before-dt*0.012*next);
+        if(k.indexOf('engine')===0)this.syncEngineHealth();
+        if(h[k]<before&&(this.time*2|0)!==((this.time-dt)*2|0)){
+          this.refreshDamageStates();this.checkDetach();
+        }
+      }
     }
   }
   /** Ground-crew repair: restore every zone, resync engines, emit the
@@ -124,6 +223,9 @@ class Flight{
    *  stopped aircraft is repaired on the apron/runway. */
   repairAll(){
     for(const k of Object.keys(this.health))this.health[k]=1;
+    for(const k of FIRE_ZONES)this.fire[k]=0;
+    for(const k of Object.keys(this.detached))this.detached[k]=false;
+    this.flutter=0;
     this.syncEngineHealth();
     this.refreshDamageStates();
     this.emit('msg','Ground crew: aircraft repaired');
@@ -189,13 +291,22 @@ class Flight{
     // Spool one engine and return available thrust (N) along body -z
     const spoolEngine=(spoolKey,healthKey)=>{
       const health=h[healthKey];
-      const surge=health<0.6&&Math.sin(this.time*7.3+healthKey.length)*Math.sin(this.time*2.1)>0.35?0.45:1;
+      // Compressor surge/cough: each engine has its own phase (left/right
+      // desynchronised) and depth grows as health falls.
+      const phase=healthKey==='engineR'?2.4:healthKey==='engineL'?0:1.1;
+      const cough=health<0.6?clamp((0.6-health)/0.6,0,1):0;
+      const surge=1-cough*0.55*Math.max(0,Math.sin(this.time*7.3+phase)*Math.sin(this.time*2.1+phase*0.7));
+      if(healthKey!=='engineR')this.surgeL=surge;
+      if(healthKey!=='engineL')this.surgeR=surge;
       const target=Math.max(0.05,this.throttle)*(health<=0.05?0:1);
       const cur=this[spoolKey];
-      this[spoolKey]=cur+(target-cur)*(1-Math.exp(-dt/(target>cur?1.1:0.8)));
+      // A damaged engine spools slower both ways.
+      const tau=(target>cur?1.1:0.8)*(1+1.3*(1-health));
+      this[spoolKey]=cur+(target-cur)*(1-Math.exp(-dt/tau));
       const sp=this[spoolKey];
       const dry=Math.min(sp,0.85)/0.85*d.thrustDry;
-      const ab=Math.max(0,sp-0.85)/0.15*(d.thrustAB-d.thrustDry);
+      // Afterburner needs a reasonably healthy engine.
+      const ab=health>0.45?Math.max(0,sp-0.85)/0.15*(d.thrustAB-d.thrustDry):0;
       return (dry+ab)*dens*(0.25+0.75*health)*surge*(health<=0.05?0:1);
     };
     let thrust=0,yawFromThrust=0;
@@ -217,7 +328,7 @@ class Flight{
       this.syncEngineHealth();
     }
     // Arcade boost: temporary thrust bump while held (Cycle 2)
-    if(input.boost&&this.health.engine>0.05){
+    if(input.boost&&this.health.engine>0.45){
       thrust*=1.18;
       this.spool=Math.min(1,this.spool+dt*0.8);
     }
@@ -245,16 +356,20 @@ class Flight{
 
     // lift curve: linear, then blend into flat-plate behaviour past the stall angle
     const a=this.alpha,aa=Math.abs(a);
-    const wing=(h.lwing+h.rwing)/2;
+    const effL=wingEff(h.lwing,h.tipL),effR=wingEff(h.rwing,h.tipR);
+    const wing=(effL+effR)/2,wingAsym=effR-effL;
     const flaps=this.gear*0.28;
     const linear=d.cl0+flaps+d.clAlpha*a;
     const plate=1.05*Math.sin(2*a);
     const s=smooth(d.alphaStall,d.alphaStall+9*DEG,aa);
-    const CL=lerp(linear,plate,s)*(0.55+0.45*wing);
+    // Both wings destroyed still leaves a falling-but-flyable airframe;
+    // one healthy wing keeps most of the lift (arcade, landable).
+    const CL=lerp(linear,plate,s)*(0.35+0.65*wing);
     this.stalled=!this.onGround&&(aa>d.alphaStall-1*DEG||this.ias<52)&&this.airTime>1;
     const transonic=0.025*smooth(0.85,1.05,this.mach)-0.008*smooth(1.15,1.5,this.mach);
     const CD=d.cd0+d.inducedK*CL*CL*(1-s)+s*1.4*Math.sin(a)*Math.sin(a)+this.gear*0.028
-      +(this.airbrake?0.06:0)+transonic+(1-wing)*0.035+Math.abs(this.beta)*0.12;
+      +(this.airbrake?0.06:0)+transonic+(1-wing)*0.05+Math.abs(wingAsym)*0.02
+      +(1-h.body)*0.025+(this.gear>0.5?(1-h.gear)*0.02:0)+Math.abs(this.beta)*0.12;
 
     // forces in body frame
     const vhat=moving?V.mul(body,1/speed):[0,0,-1];
@@ -271,7 +386,7 @@ class Flight{
     const eff=clamp(qbar/7000,0,1);
     const up=Q.rot(this.q,[0,1,0]);
     const maxG=d.maxG*(0.5+0.5*wing);
-    const stick=this.ctrl.pitch*(0.35+0.65*h.tail);
+    const stick=this.ctrl.pitch*(0.25+0.75*h.tail);
     // g-command: neutral stick holds the current flight path (assisted modes)
     const nCmd=up[1]+stick*(stick>0?maxG-1:1-d.minG);
     const V1=Math.max(speed,70);
@@ -286,13 +401,32 @@ class Flight{
     qCmd=clamp(qCmd,-d.pitchRate*0.65,d.pitchRate);
     if(this.opts.assist)qCmd=clamp(qCmd,(-12*DEG-a)*3,(d.alphaLimit-a)*3);
     qCmd*=eff;
-    let pCmd=this.ctrl.roll*d.rollRate*eff*(0.45+0.55*wing)*(1-0.6*s);
-    pCmd+=(h.rwing-h.lwing)*-0.9*eff; // a damaged wing drops
-    let rCmd=this.ctrl.yaw*d.yawRate*eff*(0.3+0.7*h.tail);
-    rCmd+=this.beta*(0.6+1.6*h.tail)*eff;   // weathervane stability
+    let pCmd=this.ctrl.roll*d.rollRate*eff*(0.4+0.6*wing)*(1-0.6*s);
+    pCmd+=wingAsym*-0.9*eff; // a damaged wing drops (tip share included)
+    let rCmd=this.ctrl.yaw*d.yawRate*eff*(0.22+0.78*h.tail);
+    rCmd+=this.beta*(0.35+1.85*h.tail)*eff;  // weathervane stability
     rCmd+=yawFromThrust;                     // asymmetric thrust yaw
+    rCmd+=-wingAsym*0.22*eff;                // drag yaws the nose toward the damaged wing
+    // Flutter: a critical wing at speed buzzes and shakes the airframe;
+    // severity is exposed for visuals/audio so all three agree.
+    const flutterSev=clamp((0.45-Math.min(effL,effR))/0.45,0,1)*smooth(110,190,this.ias);
+    this.flutter=this.onGround?0:flutterSev;
+    if(this.flutter>0){
+      pCmd+=Math.sin(this.time*47)*0.35*this.flutter*eff;
+      qCmd+=Math.sin(this.time*39+1.3)*0.1*this.flutter*eff;
+      this.shake=Math.max(this.shake,this.flutter*0.35);
+    }
+    // A critical tail wanders: small deterministic pitch/yaw instability.
+    const tailSev=clamp((0.45-h.tail)/0.45,0,1);
+    if(tailSev>0&&!this.onGround){
+      qCmd+=Math.sin(this.time*2.9)*0.12*tailSev*eff;
+      rCmd+=Math.sin(this.time*2.3+0.8)*0.1*tailSev*eff;
+    }
+    // Fuselage damage buffets at speed.
+    if(h.body<0.45&&!this.onGround)this.shake=Math.max(this.shake,(0.45-h.body)*smooth(90,220,this.ias)*0.8);
     if(s>0&&!this.onGround){ // departure: wing drop and nose-down break
-      pCmd+=s*(Math.sin(this.time*2.3)*0.9+this.ctrl.yaw*1.2);
+      // The weaker wing stalls first: deterministic drop toward it.
+      pCmd+=s*(Math.sin(this.time*2.3)*0.9+this.ctrl.yaw*1.2)+s*wingAsym*-1.4;
       rCmd+=s*Math.sin(this.time*1.7)*0.35;
     }
     // Inertia lengthens time constants and slightly reduces peak rates
@@ -325,10 +459,16 @@ class Flight{
     this.vs=this.vel[1];
     this.contact(dt,input);
     this.collideStructures();
+    this.collisionCooldown=Math.max(0,this.collisionCooldown-dt);
+    if(!this.onGround)this.checkDetach(); // e.g. taking off already failed
+    this.updateFire(dt);
 
     // structural limits
     if(!this.onGround){
-      if(this.G>maxG+1.2||this.G<d.minG-1.5){this.damage('lwing',0.12*dt,'Over-G');this.damage('rwing',0.12*dt,'Over-G');}
+      if(this.G>maxG+1.2||this.G<d.minG-1.5){this.damage('lwing',0.12*dt,'Over-G');this.damage('rwing',0.12*dt,'Over-G');
+        // Pulling hard on a critical wing tears its tip off.
+        if(h.lwing<0.45)this.damage('tipL',0.25*dt,'Over-G');
+        if(h.rwing<0.45)this.damage('tipR',0.25*dt,'Over-G');}
       if(this.gear>0.3&&this.ias>190)this.damage('gear',0.18*dt,'Gear overspeed');
       if(this.ias>430)this.damage('tail',0.05*dt,'Overspeed');
       this.airTime+=dt;
@@ -343,20 +483,47 @@ class Flight{
    */
   collideStructures(){
     if(this.crashed||!this.world.colliders||!this.world.colliders.length)return;
-    const nose=V.add(this.pos,Q.rot(this.q,[0,0,this.def.twin?-8.5:-7]));
-    const samples=[this.pos,nose];
+    // Located sample points: the zone debited is the part that actually
+    // touched, including the correct engine side on a twin.
+    const tw=this.def.twin;
+    const samples=[
+      {p:[0,0,tw?-9:-7.6],zone:'body'},
+      {p:[tw?-3.4:-2.4,0,1.2],zone:'lwing'},{p:[tw?3.4:2.4,0,1.2],zone:'rwing'},
+      {p:[tw?-6.9:-5,0,3.4],zone:'tipL'},{p:[tw?6.9:5,0,3.4],zone:'tipR'},
+      {p:[0,1.2,5.2],zone:'tail'},
+      {p:[tw?-0.72:0,0,7.6],zone:tw?'engineL':'engine'},
+      ...(tw?[{p:[0.72,0,7.6],zone:'engineR'}]:[]),
+      {p:[0,-1.2,1.3],zone:'gear'}
+    ];
     for(const c of this.world.colliders){
-      for(const p of samples){
-        let hit=false;
+      for(const sm of samples){
+        const p=V.add(this.pos,Q.rot(this.q,sm.p));
+        let hit=false,normal=null,depth=0;
         if(c.type==='box'){
           hit=p[0]>c.min[0]&&p[0]<c.max[0]&&p[1]>c.min[1]&&p[1]<c.max[1]&&p[2]>c.min[2]&&p[2]<c.max[2];
+          if(hit){
+            // Push out through the nearest face.
+            const faces=[[p[0]-c.min[0],[-1,0,0]],[c.max[0]-p[0],[1,0,0]],
+              [p[1]-c.min[1],[0,-1,0]],[c.max[1]-p[1],[0,1,0]],
+              [p[2]-c.min[2],[0,0,-1]],[c.max[2]-p[2],[0,0,1]]];
+            faces.sort((a,b)=>a[0]-b[0]);depth=faces[0][0]+0.05;normal=faces[0][1];
+          }
         }else if(c.type==='cyl'){
-          const dx=p[0]-c.x,dz=p[2]-c.z;
-          hit=dx*dx+dz*dz<c.r*c.r&&p[1]>c.y0&&p[1]<c.y1;
+          const dx=p[0]-c.x,dz=p[2]-c.z,d2=dx*dx+dz*dz;
+          hit=d2<c.r*c.r&&p[1]>c.y0&&p[1]<c.y1;
+          if(hit){const d=Math.sqrt(d2)||0.001;normal=[dx/d,0,dz/d];depth=c.r-d+0.05;}
         }
         if(hit){
-          if(V.len(this.vel)>25)this.crash('Impact with '+c.name);
-          else{this.vel=[0,0,0];this.shake=1;this.damage('engine',0.2,'Structure strike');}
+          if(V.len(this.vel)>25){this.crash('Impact with '+c.name);return;}
+          // Slow strike: debit the touched zone once, push the airframe
+          // out of the volume and cool down so resting contact cannot
+          // drain health every substep.
+          if(normal)this.pos=V.add(this.pos,V.mul(normal,depth));
+          this.vel=V.mul(this.vel,0.2);this.shake=1;
+          if(this.collisionCooldown<=0){
+            this.collisionCooldown=0.8;
+            this.damage(sm.zone,0.2,'Structure strike');
+          }
           return;
         }
       }
@@ -370,11 +537,16 @@ class Flight{
     const gearOK=this.gear>0.95&&this.health.gear>0.1;
     const clearance=gearOK?d.gearHeight:1.1;
     // wingtips and nose
-    for(const tip of [[d.twin?6.9:5,0,2],[d.twin?-6.9:-5,0,2],[0,0,d.twin?-9:-7.6]]){
+    for(const tip of [[d.twin?6.9:5,0,2],[d.twin?-6.9:-5,0,2],[0,0,d.twin?-9:-7.6],[0,0,6.5]]){
       const w=V.add(this.pos,Q.rot(this.q,tip));
       if(w[1]<this.world.height(w[0],w[2])-0.1){
         if(V.len(this.vel)>60){this.crash('Airframe struck the ground');return;}
-        if(tip[0]!==0)this.damage(tip[0]>0?'rwing':'lwing',0.5*dt,'Wing strike');
+        // Located: a tip scrape debits the tip (parent wing takes only a
+        // share), nose debits fuselage, tail debits tail (tail strike).
+        if(tip[0]!==0){this.damage(tip[0]>0?'tipR':'tipL',0.5*dt,'Wing strike');
+          this.damage(tip[0]>0?'rwing':'lwing',0.15*dt,'Wing strike');}
+        else if(tip[2]<0)this.damage('body',0.4*dt,'Nose strike');
+        else this.damage('tail',0.4*dt,'Tail strike');
       }
     }
     if(this.pos[1]-clearance>ground){
@@ -412,6 +584,11 @@ class Flight{
     let gs=this.vel[0]*fwd[0]+this.vel[2]*fwd[2];
     const steer=clamp(input.yaw+input.roll*0.7,-1,1);
     psi+=steer*0.55*clamp(gs/12,-1,1)/(1+Math.abs(gs)/28)*dt;
+    // Damaged gear drags and pulls the nose on the roll-out.
+    if(this.health.gear<0.6&&Math.abs(gs)>3){
+      psi+=(0.6-this.health.gear)*0.1*Math.sign(gs)*dt;
+      this.shake=Math.max(this.shake,(0.6-this.health.gear)*0.5);
+    }
     const rotate=clamp((this.ias-55)/25,0,1);
     const pitchTarget=this.ctrl.pitch>0?this.ctrl.pitch*13*DEG*rotate:0;
     theta+=clamp(pitchTarget-theta,-6*DEG*dt-Math.max(0,theta-pitchTarget)*dt,7*DEG*dt*Math.max(0.2,rotate));
