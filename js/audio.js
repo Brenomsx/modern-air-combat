@@ -107,12 +107,50 @@ class Sound{
     this.beep(failed?520:660,0.16,0.8,'triangle');
     setTimeout(()=>this.beep(failed?340:440,0.22,0.8,'triangle'),180);
   }
+  /** Cannon burst: short filtered noise crack, throttled internally. */
+  cannon(enemy,vol){
+    if(!this.ctx)return;const t=this.ctx.currentTime;
+    if(t-(this._cannonAt||0)<0.07)return;this._cannonAt=t;
+    const c=this.ctx,s=c.createBufferSource();s.buffer=this.noiseBuf;
+    const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=0.8;
+    f.frequency.value=enemy?520:760;
+    const g=c.createGain();g.gain.setValueAtTime((enemy?0.16:0.34)*(vol==null?1:vol)*this.master,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.1);
+  }
+  /** Missile launch whoosh. */
+  missile(){
+    if(!this.ctx)return;const c=this.ctx,t=c.currentTime;
+    const s=c.createBufferSource();s.buffer=this.noiseBuf;
+    const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=1.4;
+    f.frequency.setValueAtTime(320,t);f.frequency.exponentialRampToValueAtTime(1900,t+0.7);
+    const g=c.createGain();g.gain.setValueAtTime(0.001,t);
+    g.gain.exponentialRampToValueAtTime(0.5*this.master,t+0.12);
+    g.gain.exponentialRampToValueAtTime(0.001,t+1.1);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+1.2);
+  }
+  /** Distant explosion: deep boom scaled by strength 0..1. */
+  explosion(strength){
+    if(!this.ctx)return;this.thump(0.7+strength*0.9);
+    const c=this.ctx,t=c.currentTime,s=c.createBufferSource();s.buffer=this.noiseBuf;
+    const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=420;
+    const g=c.createGain();g.gain.setValueAtTime(0.55*strength*this.master,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+1.5);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+1.6);
+  }
+  lockTone(acquired){this.beep(acquired?1560:1040,acquired?0.16:0.07,0.55,'sine');}
+  hitMarker(){if(!this.ctx)return;const t=this.ctx.currentTime;
+    if(t-(this._hitAt||0)<0.09)return;this._hitAt=t;
+    this.beep(2100,0.045,0.4,'square');}
+  objective(){this.beep(880,0.12,0.6,'triangle');
+    setTimeout(()=>this.beep(1318,0.18,0.6,'triangle'),130);}
   // one warning at a time, highest priority first
   warn(kind,now){
     if(!this.ctx||!kind||now<this.nextBeep)return;
     if(kind==='pull'){this.beep(880,0.18,1);setTimeout(()=>this.beep(660,0.18,1),190);this.nextBeep=now+0.55;}
     else if(kind==='stall'){this.beep(420,0.12,0.9);this.nextBeep=now+0.22;}
     else if(kind==='fire'){this.beep(980,0.14,1,'square');setTimeout(()=>this.beep(760,0.16,1,'square'),170);this.nextBeep=now+1.4;}
+    else if(kind==='threat'){this.beep(1240,0.09,0.9,'square');setTimeout(()=>this.beep(1240,0.09,0.9,'square'),120);this.nextBeep=now+0.8;}
     else if(kind==='gear'){this.beep(560,0.3,0.6,'triangle');this.nextBeep=now+1.1;}
     else{this.beep(740,0.14,0.6,'triangle');this.nextBeep=now+2.4;}
   }
