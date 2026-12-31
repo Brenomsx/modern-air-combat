@@ -43,6 +43,51 @@ function particleCaps(totalCap,out){
 // ~0.72 at failed, cap 0.85). Extracted pure so tests can pin the levels;
 // the shader turns this amount into localised coverage.
 function charAmount(health){return clamp((0.8-health)*1.1,0,0.85);}
+// Integrated damage: visual pose of control surfaces. A damaged surface
+// deflects less, sags under its own weight and flutters at speed; a failed
+// rudder jams off-centre. All terms are exactly zero at full health, so
+// the intact aircraft animates as before. Pure for tests.
+function surfaceAngles(f,time){
+  const c=f.ctrl,h=f.health;
+  const flut=side=>clamp((0.45-wingEff(h[side<0?'lwing':'rwing'],h[side<0?'tipL':'tipR']))/0.45,0,1)
+    *smooth(110,190,f.ias)*Math.sin(time*47+side*1.7)*0.05;
+  const tailFlut=clamp((0.45-h.tail)/0.45,0,1)*smooth(110,190,f.ias);
+  return {
+    flapL:(c.roll*0.38-f.gear*0.3)*(0.35+0.65*h.lwing)+(1-h.lwing)*0.2+flut(-1),
+    flapR:(-c.roll*0.38-f.gear*0.3)*(0.35+0.65*h.rwing)+(1-h.rwing)*0.2+flut(1),
+    stabL:(-c.pitch*0.3-c.roll*0.1)*(0.3+0.7*h.tail)+(1-h.tail)*0.16+tailFlut*Math.sin(time*43)*0.04,
+    stabR:(-c.pitch*0.3+c.roll*0.1)*(0.3+0.7*h.tail)+(1-h.tail)*0.16+tailFlut*Math.sin(time*43+2.1)*0.04,
+    rudder:c.yaw*0.4*(0.3+0.7*h.tail)+(h.tail<0.45?0.14*(0.45-h.tail)/0.45:0)
+      +tailFlut*Math.sin(time*41+0.9)*0.035
+  };
+}
+// Rigid droop/bend of a whole part (wing, tip, fin, gear leg) as a rotation
+// about the longitudinal axis. Zero when intact.
+function partDroop(part,f,time){
+  const h=f.health,name=part.name;
+  const sev=health=>clamp((0.8-health)/0.8,0,1);
+  if(name==='wing-1'||name==='tip-1'||name==='flap-1'||name==='pylon-1')
+    return sev(wingEff(h.lwing,h.tipL))*0.055
+      +clamp((0.45-wingEff(h.lwing,h.tipL))/0.45,0,1)*smooth(110,190,f.ias)*Math.sin(time*47-1.7)*0.018;
+  if(name==='wing1'||name==='tip1'||name==='flap1'||name==='pylon1')
+    return -sev(wingEff(h.rwing,h.tipR))*0.055
+      -clamp((0.45-wingEff(h.rwing,h.tipR))/0.45,0,1)*smooth(110,190,f.ias)*Math.sin(time*47+1.7)*0.018;
+  if(name.indexOf('fin')===0||name.indexOf('rudder')===0)return sev(h.tail)*0.045;
+  if(name.indexOf('stab')===0)return (name==='stab-1'?1:-1)*sev(h.tail)*0.05;
+  if(name==='gearL')return sev(h.gear)*0.09;
+  if(name==='gearR')return -sev(h.gear)*0.09;
+  return 0;
+}
+// Shader crumple amount for a part health (0 intact, ~4.5 cm at failed).
+function warpAmount(health){return clamp((0.8-health)/0.8,0,1)*0.045;}
+// Which detachable piece a model part belongs to (null = fixed structure).
+function pieceOfPart(name){
+  if(name==='tip-1')return 'tipL';if(name==='tip1')return 'tipR';
+  if(name==='flap-1')return 'flapL';if(name==='flap1')return 'flapR';
+  if(name==='stab-1')return 'stabL';if(name==='stab1')return 'stabR';
+  if(name.indexOf('rudder')===0)return 'rudder';
+  return null;
+}
 // Worst-frame measurement with a double buffer: worstCur accumulates the
 // current 1 s window while worstMs keeps the last COMPLETE window, so the
 // overlay can never read a just-reset zero. The candidate value is the max
@@ -149,7 +194,7 @@ class Game{
     this.flight=new Flight(this.def(),this.world,this.settings);
     this.state='menu';this.camMode=1;this.blend=1;this.menuAngle=0.6; // default chase on mobile-friendly
     this.cam={off:[0,3,20],q:Q.id(),fov:60*DEG,pos:[0,0,0]};this.from=null;this.chaseQ=this.flight.q.slice();
-    this.particles=[];this.acc=0;this.last=performance.now();this.time=0;this.instTimer=0;this.fps=60;this.scale=1;this.slow=0;
+    this.particles=[];this.debris=[];this.acc=0;this.last=performance.now();this.time=0;this.instTimer=0;this.fps=60;this.scale=1;this.slow=0;
     this.objectives=[];this.toastTimer=0;this.cineSpot=null;this.crashTimer=0;
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
@@ -267,7 +312,7 @@ class Game{
     this.flight=new Flight(this.def(),this.world,this.settings);this.flight.reset(where);
     this.input.release();this.input.setThrottle(where==='air'?0.7:0);
     this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;
-    this.particles=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
+    this.particles=[];this.debris=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
     this.chaseQ=this.flight.q.slice();
     this.objectives=[
       {t:'Take off',done:where==='air',test:f=>!f.onGround&&f.pos[1]>WORLD.fieldY+20},
@@ -286,7 +331,7 @@ class Game{
   }
   pause(){if(this.state!=='flying')return;this.state='paused';this.input.release();this.show('pause');}
   resume(){this.state='flying';this.last=performance.now();this.acc=0;this.sound.start();this.show(null);if(document.activeElement)document.activeElement.blur();}
-  toMenu(){this.state='menu';this.input.release();this.pickAircraft(this.settings.aircraft);this.particles=[];this.show('menu');}
+  toMenu(){this.state='menu';this.input.release();this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];this.show('menu');}
   action(a){
     const f=this.flight;
     if(a==='pause'){if(this.state==='flying')this.pause();else if(this.state==='paused')this.resume();return;}
@@ -327,15 +372,69 @@ class Game{
         if(ev.data.amount>0.03){this.sound.thump(ev.data.amount*2);this.toast(`${ev.data.why}: ${DAMAGE_LABEL[ev.data.part]} damaged`);this.flash();}
       }else if(ev.type==='damageState'){
         // Classification only: announce a zone reaching critical/failed once.
-        if(!f.crashed&&(ev.data.to==='critical'||ev.data.to==='failed'))
+        if(!f.crashed&&(ev.data.to==='critical'||ev.data.to==='failed')){
           this.toast(`${DAMAGE_LABEL[ev.data.part]} ${DAMAGE_STATE_LABEL[ev.data.to]}`);
+          if(this.sound.damageCaution)this.sound.damageCaution(ev.data.to==='failed');
+        }
+      }else if(ev.type==='detach'){
+        this.spawnDebris(ev.data.piece);
+        if(this.sound.tear)this.sound.tear();
+        this.toast(`${DAMAGE_LABEL[ev.data.zone]} separated`);this.flash();
+      }else if(ev.type==='fire'){
+        if(ev.data.on){this.toast(`FIRE: ${DAMAGE_LABEL[ev.data.zone]}`);this.flash();
+          if(this.sound.fireAlarm)this.sound.fireAlarm();}
+        else this.toast(`Fire out: ${DAMAGE_LABEL[ev.data.zone]}`);
       }else if(ev.type==='crash'){this.sound.thump(1.4);this.flash();this.crashTimer=1.8;this.camMode=1;this.blend=1;}
       else if(ev.type==='touchdown'){this.sound.thump(0.25+ev.data.sink*0.1);this.toast(`Touchdown: ${ev.data.rating} (${Math.round(ev.data.sink*196.85)} ft/min)`,5);}
       else if(ev.type==='gear'){this.sound.thump(0.3);this.toast(ev.data?'Gear down':'Gear up',1.5);}
-      else if(ev.type==='msg')this.toast(ev.data);
+      else if(ev.type==='msg'){this.toast(ev.data);if(ev.data.indexOf('repaired')>=0)this.debris=[];}
     }
   }
   flash(){const e=$('flash');e.classList.remove('go');void e.offsetWidth;e.classList.add('go');}
+  /** Spawn tumbling debris for a separated piece (twin rudders = two). */
+  spawnDebris(piece){
+    const f=this.flight,model=this.model();
+    for(const part of model.parts){
+      if(pieceOfPart(part.name)!==piece)continue;
+      const center=part.center||part.pivot;
+      const side=center[0]<0?-1:1;
+      this.debris.push({part,modelKey:this.settings.aircraft,center:center.slice(),
+        pos:V.add(f.pos,Q.rot(f.q,center)),
+        vel:V.add(f.vel,Q.rot(f.q,[side*3.5,1.5,3])),
+        q:f.q.slice(),axis:V.norm([side*0.6,0.35,side*0.72]),
+        rate:2.2+piece.length*0.23,life:16,zone:part.zone});
+    }
+    if(this.debris.length>8)this.debris.splice(0,this.debris.length-8);
+    // Spark burst at the separation point.
+    const at=V.add(f.pos,Q.rot(f.q,[piece.endsWith('L')?-4:piece.endsWith('R')?4:0,0.3,3]));
+    for(let i=0;i<10;i++)this.particles.push({cat:'damage',prio:2,p:at.slice(),
+      vel:V.add(f.vel,[(Math.random()-0.5)*14,(Math.random()-0.5)*10,Math.random()*10]),
+      life:0.5,max:0.5,size:0.22,grow:-0.1,col:[1,0.62,0.15,0.95]});
+    enforceParticleBudget(this.particles,this.particleCap);
+  }
+  /** Simple debris physics: fluttering fall, drag, one ground bounce. */
+  updateDebris(dt){
+    if(!this.debris.length)return;
+    for(const d of this.debris){
+      d.life-=dt;
+      const ground=Math.max(0,this.world.height(d.pos[0],d.pos[2]));
+      const airborne=d.pos[1]>ground+0.35;
+      if(airborne){
+        d.vel[1]-=9.81*0.55*dt;                       // light structure flutters down
+        const drag=Math.exp(-dt*0.4);
+        d.vel[0]*=drag;d.vel[2]*=drag;
+        d.vel[0]+=Math.sin(this.time*3.1+d.rate*7)*dt*2.2;
+        d.q=Q.norm(Q.mul(Q.axis(d.axis,d.rate*dt),d.q));
+      }else{
+        d.pos[1]=ground+0.35;
+        if(Math.abs(d.vel[1])>2.5)d.vel[1]*=-0.25;else d.vel[1]=0;
+        const fr=Math.exp(-dt*2.4);d.vel[0]*=fr;d.vel[2]*=fr;d.rate*=fr;
+        d.life-=dt*0.7;
+      }
+      d.pos=V.add(d.pos,V.mul(d.vel,dt));
+    }
+    this.debris=this.debris.filter(d=>d.life>0&&V.len(V.sub(d.pos,this.flight.pos))<3500);
+  }
   simulate(dt){
     const raw=this.input.read(dt);
     // Temporary boost: push throttle and mark afterburner-like spool target
@@ -357,51 +456,103 @@ class Game{
   spawnParticles(dt,pos,q){
     const f=this.flight,model=this.model();
     const at=l=>V.add(pos,Q.rot(q,l));
-    // Emission consults the per-category budget. A category at its cap
-    // recycles its own oldest particle instead of blocking new spawns, so
-    // fresh damage smoke always appears (stage A).
+    // Emission consults the per-category budget (stage A). Within the
+    // damage reserve, fire/sparks (prio 2) recycle oldest smoke first, so
+    // flames are never expelled by their own smoke trail.
     const caps=particleCaps(this.particleCap);
     const counts=countParticles(this.particles);
-    const add=(cat,p,vel,life,size,grow,col)=>{
+    const add=(cat,p,vel,life,size,grow,col,prio)=>{
       if(counts[cat]>=caps[cat]){
-        const old=this.particles.findIndex(x=>x.cat===cat);
+        let old=this.particles.findIndex(x=>x.cat===cat&&(x.prio||0)<(prio||0));
+        if(old<0)old=this.particles.findIndex(x=>x.cat===cat);
         if(old<0)return;
         this.particles.splice(old,1);counts[cat]--;counts.total--;
       }
-      this.particles.push({cat,p,vel,life,max:life,size,grow,col});
+      this.particles.push({cat,prio:prio||0,p,vel,life,max:life,size,grow,col});
       counts[cat]++;counts.total++;
     };
+    // Graduated smoke: rate/alpha/size/darkness by severity level.
+    // level 1 light wisp, 2 intense trail, 3 critical black column.
+    const SMOKE=[null,
+      {rate:7,alpha:0.16,size:0.8,grow:2.2,life:2.6,col:0.42},
+      {rate:15,alpha:0.32,size:1.1,grow:3.0,life:3.2,col:0.22},
+      {rate:24,alpha:0.5,size:1.45,grow:3.6,life:3.8,col:0.1}];
+    this.emitAcc=this.emitAcc||{};
+    const emit=(key,rate,fn)=>{
+      this.emitAcc[key]=(this.emitAcc[key]||0)+rate*dt;
+      while(this.emitAcc[key]>=1){this.emitAcc[key]-=1;fn();}
+    };
+    const j=()=>(Math.random()-0.5)*2;
+    const smokeFrom=(key,local,health)=>{
+      const lvl=smokeLevel(health);if(!lvl)return;
+      const sm=SMOKE[lvl];
+      emit(key,sm.rate,()=>{
+        const vel=V.add(V.mul(f.vel,0.55),Q.rot(q,[j()*0.8,0.6+j()*0.5,2.5]));
+        add('damage',at(local),vel,sm.life,sm.size,sm.grow,
+          [sm.col,sm.col,sm.col*1.05,sm.alpha],1);
+      });
+    };
+    const fireFrom=(key,local,intensity)=>{
+      if(intensity<=0.03)return;
+      emit(key,26*intensity,()=>{
+        const hot=Math.random();
+        const vel=V.add(V.mul(f.vel,0.9),Q.rot(q,[j()*0.9,1.2+j(),5+Math.random()*4]));
+        add('damage',at(V.add(local,[j()*0.25,j()*0.25,j()*0.25])),vel,
+          0.32+Math.random()*0.3,0.65+intensity*0.8,-0.4,
+          hot>0.72?[1,0.82,0.3,0.95]:hot>0.35?[1,0.45,0.08,0.9]:[0.92,0.2,0.03,0.85],2);
+      });
+      // Black smoke column above the flames.
+      emit(key+'s',10*intensity,()=>{
+        const vel=V.add(V.mul(f.vel,0.6),Q.rot(q,[j()*0.7,1.6,3]));
+        add('damage',at(local),vel,3.4,1.2,3.8,[0.07,0.07,0.08,0.55*intensity],1);
+      });
+    };
+    if(f.crashed){
+      emit('crashSmoke',22,()=>add('damage',at([j()*1.5,0.5,j()*1.5]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7],1));
+      emit('crashFire',16,()=>add('damage',at([j(),0,j()]),[j(),3+Math.abs(j()),j()],0.6,1.6,2,[1,0.45,0.08,0.85],2));
+    }else{
+      // Engines: smoke + fire from the affected nozzle only (twin-aware).
+      if(f.isTwin()){
+        smokeFrom('engL',model.nozzles[0],f.health.engineL);
+        smokeFrom('engR',model.nozzles[1],f.health.engineR);
+        fireFrom('fireL',model.nozzles[0],f.fire.engineL);
+        fireFrom('fireR',model.nozzles[1],f.fire.engineR);
+      }else{
+        smokeFrom('eng',model.nozzles[0],f.health.engine);
+        fireFrom('fireEng',model.nozzles[0],f.fire.engine);
+      }
+      // Wings: smoke from mid-wing; if the tip separated, from the stub.
+      for(const [i,side] of [[0,'L'],[1,'R']]){
+        const wk=side==='L'?'lwing':'rwing',tk=side==='L'?'tipL':'tipR';
+        const local=f.detached[tk]?V.mul(model.tips[i],0.62):V.mul(model.tips[i],0.72);
+        smokeFrom('wing'+side,local,Math.min(f.health[wk],f.health[tk]+0.25));
+        fireFrom('fireWing'+side,V.mul(model.tips[i],0.55),f.fire[wk]);
+      }
+      smokeFrom('tail',[0,1.5,5],f.health.tail);
+      smokeFrom('body',[0,0.4,0.5],f.health.body);
+      fireFrom('fireBody',[0,0.2,1.2],f.fire.body);
+      if(f.gear>0.4)smokeFrom('gear',[0,-1.4,1.3],f.health.gear);
+    }
+    // Wingtip vapour under high load, and high-altitude contrails (stage A
+    // budget unchanged). A separated tip makes no vapour.
     this.smokeAcc=(this.smokeAcc||0)+dt;
     while(this.smokeAcc>0.025){
       this.smokeAcc-=0.025;
       this.contrailTick=!this.contrailTick;
-      const j=()=>(Math.random()-0.5)*3;
-      // Smoke from damaged engines: twin airframes emit from the affected nozzle only
-      if(f.crashed){
-        add('damage',at([j(),0.5,j()]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7]);
-      }else if(f.isTwin()){
-        const noz=model.nozzles;
-        if(f.health.engineL<0.7&&noz[0])add('damage',at(noz[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineL+0.3)]);
-        if(f.health.engineR<0.7&&noz[1])add('damage',at(noz[1]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engineR+0.3)]);
-      }else if(f.health.engine<0.7){
-        add('damage',at(model.nozzles[0]),[j(),j(),j()],3.5,1.2,3.5,[0.1,0.1,0.11,0.55*(1-f.health.engine+0.3)]);
-      }
-      for(const [i,k] of [[0,'lwing'],[1,'rwing']])if(f.health[k]<0.55&&!f.crashed)add('damage',at(V.mul(model.tips[i],0.7)),[j(),j(),j()],2,0.6,2.5,[0.45,0.45,0.47,0.4]);
-      if(f.health.tail<0.45&&!f.crashed)add('damage',at([0,1.5,5]),[j(),j(),j()],2,0.7,2.5,[0.2,0.18,0.16,0.4]);
-      if(f.crashed&&Math.random()<0.5)add('damage',at([j(),0,j()]),[j(),3+j(),j()],0.6,1.6,2,[1,0.45,0.08,0.8]);
-      // wingtip vapour under high load, and high-altitude contrails.
-      // Contrail rate/life reduced to fit its budget (audit stage A): emitted
-      // on alternate ticks with 5 s life — a twin now holds ~200 contrail
-      // particles instead of ~480, leaving the damage reserve intact.
       if(!f.crashed&&!f.onGround&&f.ias>90){
-        if(Math.abs(f.G)>4)for(const t of model.tips)add('vapour',at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6]);
-        if(f.pos[1]>7000&&this.contrailTick)for(const t of model.nozzles)add('contrail',at(V.add(t,[0,0,4])),[0,0,0],5,1.5,3,[0.93,0.95,1,0.35]);
+        if(Math.abs(f.G)>4)for(const [i,t] of model.tips.entries()){
+          if(f.detached[i===0?'tipL':'tipR'])continue;
+          add('vapour',at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6],0);
+        }
+        if(f.pos[1]>7000&&this.contrailTick)for(const t of model.nozzles)
+          add('contrail',at(V.add(t,[0,0,4])),[0,0,0],5,1.5,3,[0.93,0.95,1,0.35],0);
       }
     }
-    for(const p of this.particles){p.life-=dt;p.size+=p.grow*dt;p.p=V.add(p.p,V.mul(p.vel,dt));}
+    for(const p of this.particles){p.life-=dt;p.size=Math.max(0.05,p.size+p.grow*dt);p.p=V.add(p.p,V.mul(p.vel,dt));}
     this.particles=this.particles.filter(p=>p.life>0);
     enforceParticleBudget(this.particles,this.particleCap);
   }
+
   // ---------- camera ----------
   updateCamera(dt,pos,q){
     const f=this.flight,look=this.input.look,d=this.def();
@@ -473,27 +624,51 @@ class Game{
   }
   // ---------- drawing ----------
   drawAircraft(model,pos,q,cam,flat){
-    const R=this.R,f=this.flight,c=f.ctrl;
+    const R=this.R,f=this.flight;
     const rel=V.sub(pos,cam);
-    const angles={flapL:c.roll*0.38-f.gear*0.3,flapR:-c.roll*0.38-f.gear*0.3,stabL:-c.pitch*0.3-c.roll*0.1,stabR:-c.pitch*0.3+c.roll*0.1,rudder:c.yaw*0.4};
+    const angles=surfaceAngles(f,this.time);
     for(const p of model.parts){
       if(flat===2&&!p.cockpit)continue; // cockpit view: only surfaces the pilot can see
       if(p.gear&&f.gear<0.03)continue;
-      // A tip disappears when the tip itself or its parent wing is badly
-      // damaged (parent-wing check preserves the Cycle 3-1 behaviour).
-      if(p.detach&&(f.health[p.zone]<0.3||f.health[p.zone==='tipL'?'lwing':'rwing']<0.3))continue;
+      // Separated pieces are gone (debris + torn stub replace them).
+      const piece=pieceOfPart(p.name);
+      if(piece&&f.detached[piece])continue;
+      const droop=partDroop(p,f,this.time);
       let rot=q,piv=p.pivot;
-      if(p.ctrl)rot=Q.mul(q,Q.axis(p.axis,angles[p.ctrl]));
-      if(p.gear)rot=Q.mul(q,Q.axis([1,0,0],(1-f.gear)*1.55));
+      if(droop)rot=Q.mul(q,Q.axis([0,0,1],droop));
+      if(p.ctrl)rot=Q.mul(rot,Q.axis(p.axis,angles[p.ctrl]));
+      if(p.gear)rot=Q.mul(rot,Q.axis([1,0,0],(1-f.gear)*1.55));
       if(flat!==1){const h=p.zone in f.health?f.health[p.zone]:f.worst()*0.5+0.5;
         R.gl.uniform1f(R.lit.u.uChar,p.char===false?0:charAmount(h));
-        R.gl.uniform1f(R.lit.u.uCharSeed,p.seed||0);}
+        R.gl.uniform1f(R.lit.u.uCharSeed,p.seed||0);
+        if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,p.char===false?0:warpAmount(h));}
       R.draw(p.mesh,M4.compose(rot,V.add(rel,Q.rot(q,piv))));
     }
-    // Never leak char state into terrain/city/shadow draws (beginLit also
-    // zeroes both, so this is belt and braces, as uChar already was).
+    // Torn stubs where pieces separated.
+    if(model.stubs)for(const st of model.stubs){
+      if(!f.detached[st.piece])continue;
+      if(flat===2&&st.piece==='rudder')continue;
+      if(flat!==1){R.gl.uniform1f(R.lit.u.uChar,0.8);R.gl.uniform1f(R.lit.u.uCharSeed,st.seed||0);
+        if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0.04);}
+      R.draw(st.mesh,M4.compose(q,rel));
+    }
+    // Never leak char/warp state into terrain/city/shadow draws.
     R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
+    if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
   }
+  drawDebris(eye){
+    if(!this.debris.length)return;
+    const R=this.R;
+    for(const d of this.debris){
+      const origin=V.sub(V.sub(d.pos,Q.rot(d.q,d.center)),eye);
+      R.gl.uniform1f(R.lit.u.uChar,0.75);R.gl.uniform1f(R.lit.u.uCharSeed,d.part.seed||0);
+      if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0.04);
+      R.draw(d.part.mesh,M4.compose(d.q,origin));
+    }
+    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
+    if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
+  }
+
   render(dt,pos,q){
     const R=this.R,gl=R.gl,W=this.world,env=this.env,Qy=this.q,f=this.flight;
     const cam=this.updateCamera(dt,pos,q),eye=cam.pos;
@@ -550,6 +725,7 @@ class Game{
     }
     if(!cam.cockpit){
       this.drawAircraft(model,pos,q,eye,0);
+      this.drawDebris(eye);
       // canopy glass
       gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
       gl.uniform1f(R.lit.u.uAlpha,0.42);
@@ -574,12 +750,14 @@ class Game{
       const k=p.life/p.max,fire=p.col[0]>0.9&&p.col[2]<0.3;
       (fire?glow:smoke).push({p:V.sub(p.p,eye),s:p.size,c:[p.col[0],p.col[1],p.col[2],p.col[3]*k]});
     }
-    const ab=clamp((f.spool-0.85)/0.15,0,1)*(f.health.engine>0.05?1:0);
+    const ab=clamp((f.spool-0.85)/0.15,0,1)*(f.health.engine>0.45?1:0);
     if(!cam.cockpit&&this.state!=='menu'&&!f.crashed){
-      for(const n of model.nozzles){
-        for(let i=0;i<9&&ab>0;i++){const l=i*0.42*(0.9+Math.random()*0.2);
+      for(const [ni,n] of model.nozzles.entries()){
+        const engHealth=f.isTwin()?(ni===0?f.health.engineL:f.health.engineR):f.health.engine;
+        const abN=engHealth>0.45?ab:0;
+        for(let i=0;i<9&&abN>0;i++){const l=i*0.42*(0.9+Math.random()*0.2);
           glow.push({p:V.sub(V.add(pos,Q.rot(q,V.add(n,[0,0,l-0.2]))),eye),s:0.55-i*0.035,
-            c:[1,i<3?0.75:0.4,i<3?0.55:0.12+(i%3===0?0.5:0),ab*(0.75-i*0.065)]});}
+            c:[1,i<3?0.75:0.4,i<3?0.55:0.12+(i%3===0?0.5:0),abN*(0.75-i*0.065)]});}
         glow.push({p:V.sub(V.add(pos,Q.rot(q,V.add(n,[0,0,-0.6]))),eye),s:0.6,c:[1,0.45,0.15,0.15+f.spool*0.35]});
       }
     }
@@ -614,14 +792,14 @@ class Game{
       // interpolate between physics steps
       const a=this.state==='flying'?clamp(this.acc/PHYS.dt,0,1):1;
       const pos=V.lerp(f.prev.pos,f.pos,a),q=Q.slerp(f.prev.q,f.q,a);
-      if(this.state==='flying'||this.state==='crashed')this.spawnParticles(dt,pos,q);
+      if(this.state==='flying'||this.state==='crashed'){this.spawnParticles(dt,pos,q);this.updateDebris(dt);}
       this.render(this.state==='paused'?0:dt,pos,q);
       const warn=this.warnings(f);
       if(this.state==='flying'){
         this.hud.draw(f,this.cam,warn,this.world);
         this.instTimer-=dt;
         if(this.cam.cockpit&&this.instTimer<=0){this.cockpit.refresh(f,this.world,warn);this.instTimer=1/15;}
-        this.sound.warn(warn.pull?'pull':warn.stall?'stall':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
+        this.sound.warn(warn.pull?'pull':warn.stall?'stall':f.fireLevel()>0.05?'fire':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
         $('btnGear').classList.toggle('on',f.gearDown);$('btnAirbrake').classList.toggle('on',f.airbrake);
         const tg=$('btnTouchGear'),tb=$('btnTouchBrake');
         if(tg)tg.classList.toggle('on',f.gearDown);if(tb)tb.classList.toggle('on',!!f.airbrake);
