@@ -262,8 +262,8 @@ class CombatSystem{
       const fwd=Q.rot(player.q,[0,0,-1]);
       const ang=Math.acos(clamp(V.dot(V.mul(rel,1/Math.max(d,1)),fwd),-1,1));
       const inCone=d>250&&d<8500&&ang<0.62;          // ~35° seeker cone
-      if(inCone)this.lockProgress=clamp(this.lockProgress+dt/0.85,0,1);
-      else this.lockProgress=clamp(this.lockProgress-dt*0.4,0,1);
+      if(inCone)this.lockProgress=clamp(this.lockProgress+dt/1.15,0,1);
+      else this.lockProgress=clamp(this.lockProgress-dt*0.55,0,1);
       this.lockTarget=this.selected;
       this.lockState=this.lockProgress>=1?'locked':(this.lockProgress>0.04?'acquiring':'none');
       this.lockRange=d;this.lockAngle=ang;
@@ -299,16 +299,16 @@ class CombatSystem{
   playerWeapons(dt,player,controls){
     this.cannonTimer-=dt;this.missileTimer-=dt;this.muzzle=Math.max(0,this.muzzle-dt*14);
     // Heat: sustained fire overheats, forcing short bursts (arcade pacing).
-    this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.36:0.46),0,1);
+    this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.3:0.38),0,1);
     if(this.overheated&&this.cannonHeat<0.35)this.overheated=false;
     if(controls.fire&&!player.crashed){
       while(this.cannonTimer<=0){
-        this.cannonTimer+=1/14;                       // ~840 rounds/min, heat rule unchanged in spirit
+        this.cannonTimer+=1/11;                       // ~660 rounds/min (original cadence/ammo/heat rule)
         if(this.cannonAmmo<=0||this.overheated)break;
         const fwd=Q.rot(player.q,[0,0,-1]);
-        if(this.fireCannon('player',player,fwd,0.0038,1)){
+        if(this.fireCannon('player',player,fwd,0.0045,1)){
           this.cannonAmmo--;this.shots++;
-          this.cannonHeat=clamp(this.cannonHeat+0.042,0,1);
+          this.cannonHeat=clamp(this.cannonHeat+0.055,0,1);
           if(this.cannonHeat>=1)this.overheated=true;
           this.muzzle=1;
           this.emit('shot',{owner:'player'});
@@ -319,7 +319,7 @@ class CombatSystem{
       if(this.lockState==='locked'&&this.lockTarget&&!this.lockTarget.dead
          &&this.missileAmmo>0&&this.missileTimer<=0){
         if(this.launchMissile('player',player,this.lockTarget)){
-          this.missileAmmo--;this.missilesFired++;this.missileTimer=0.75;
+          this.missileAmmo--;this.missilesFired++;this.missileTimer=0.9;
         }
       }else{
         this.emit('missileDenied',{reason:this.missileAmmo<=0?'ammo':
@@ -329,7 +329,7 @@ class CombatSystem{
     // Slow arcade resupply so a long mission never soft-locks.
     if(!this.mission||this.state==='active'){
       if(this.missileAmmo<4)this.missileReload+=dt;
-      if(this.missileReload>35){this.missileReload=0;
+      if(this.missileReload>45){this.missileReload=0;
         if(this.missileAmmo<4){this.missileAmmo++;this.emit('resupply',{what:'missile'});}}
       if(this.cannonAmmo<120)this.cannonAmmo=Math.min(650,this.cannonAmmo+dt*9);
     }
@@ -458,7 +458,7 @@ class CombatSystem{
     // Hard difficulty: occasional guided missile from behind the player.
     if(diff.missiles&&e.missileCd<=0&&dist>900&&dist<5200&&ang<0.3&&e.integrity>0.6){
       const behind=V.dot(Q.rot(player.q,[0,0,-1]),V.mul(rel,1/dist))>0.25;
-      if(behind&&this.launchMissile(e,f,'player'))e.missileCd=13+Math.random()*7;
+      if(behind&&this.launchMissile(e,f,'player'))e.missileCd=16+Math.random()*8;
     }
   }
 
@@ -574,8 +574,8 @@ class CombatSystem{
       if(seekerAng>1.05)m.lost+=dt;else m.lost=Math.max(0,m.lost-dt*2);
       if(m.lost>0.45)m.life=Math.min(m.life,2.5);
       const aim=leadPoint(m.pos,m.vel,targetFlight.pos,targetFlight.vel,Math.max(speed,320));
-      const desired=V.mul(V.norm(V.sub(aim,m.pos)),Math.min(760,speed+470*dt));
-      const turn=m.lost>0.45?0:3.2;                 // rad/s-ish steering gain
+      const desired=V.mul(V.norm(V.sub(aim,m.pos)),Math.min(680,speed+340*dt));
+      const turn=m.lost>0.45?0:2.6;                 // rad/s-ish steering gain
       const dv=V.sub(desired,m.vel);
       const maxDv=turn*Math.max(speed,200)*dt;
       const dvLen=V.len(dv);
