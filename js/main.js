@@ -826,7 +826,7 @@ class Game{
       if(p.gear)rot=Q.mul(rot,Q.axis([1,0,0],(1-f.gear)*1.55));
       if(flat!==1){const h=p.zone in f.health?f.health[p.zone]:f.worst()*0.5+0.5;
         R.gl.uniform1f(R.lit.u.uChar,p.char===false?0:charAmount(h));
-        R.gl.uniform1f(R.lit.u.uCharSeed,p.seed||0);
+        R.gl.uniform1f(R.lit.u.uCharSeed,p.seed||0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,p.seed||0);
         if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,p.char===false?0:warpAmount(h));}
       R.draw(p.mesh,M4.compose(rot,V.add(rel,Q.rot(q,piv))));
     }
@@ -834,12 +834,12 @@ class Game{
     if(model.stubs)for(const st of model.stubs){
       if(!f.detached[st.piece])continue;
       if(flat===2&&st.piece==='rudder')continue;
-      if(flat!==1){R.gl.uniform1f(R.lit.u.uChar,0.8);R.gl.uniform1f(R.lit.u.uCharSeed,st.seed||0);
+      if(flat!==1){R.gl.uniform1f(R.lit.u.uChar,0.8);R.gl.uniform1f(R.lit.u.uCharSeed,st.seed||0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,st.seed||0);
         if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0.04);}
       R.draw(st.mesh,M4.compose(q,rel));
     }
     // Never leak char/warp/tint state into terrain/city/shadow draws.
-    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
+    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,0);
     if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
     if(R.lit.u.uTint)R.gl.uniform3f(R.lit.u.uTint,1,1,1);
   }
@@ -861,11 +861,11 @@ class Game{
     const R=this.R;
     for(const d of this.debris){
       const origin=V.sub(V.sub(d.pos,Q.rot(d.q,d.center)),eye);
-      R.gl.uniform1f(R.lit.u.uChar,0.75);R.gl.uniform1f(R.lit.u.uCharSeed,d.part.seed||0);
+      R.gl.uniform1f(R.lit.u.uChar,0.75);R.gl.uniform1f(R.lit.u.uCharSeed,d.part.seed||0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,d.part.seed||0);
       if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0.04);
       R.draw(d.part.mesh,M4.compose(d.q,origin));
     }
-    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
+    R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,0);
     if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
   }
 
