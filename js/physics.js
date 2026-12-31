@@ -277,9 +277,11 @@ class Flight{
     this.time+=dt;
     // inputs move control surfaces at a finite rate
     const slew=(cur,target,rate)=>cur+clamp(target-cur,-rate*dt,rate*dt);
-    this.ctrl.pitch=slew(this.ctrl.pitch,input.pitch,4.5);
-    this.ctrl.roll=slew(this.ctrl.roll,input.roll,5);
-    this.ctrl.yaw=slew(this.ctrl.yaw,input.yaw,4);
+    // Combat feel: surfaces bite fast (full deflection ~0.13 s, reversal
+    // ~0.25 s) — the old 4.5/5/4 slew was a major source of laggy feel.
+    this.ctrl.pitch=slew(this.ctrl.pitch,input.pitch,7.5);
+    this.ctrl.roll=slew(this.ctrl.roll,input.roll,9);
+    this.ctrl.yaw=slew(this.ctrl.yaw,input.yaw,6.5);
     this.throttle=clamp(input.throttle,0,1);
     this.brake=input.brake;
     this.gear=slew(this.gear,this.gearDown?1:0,0.45);
@@ -301,7 +303,7 @@ class Flight{
       const target=Math.max(0.05,this.throttle)*(health<=0.05?0:1);
       const cur=this[spoolKey];
       // A damaged engine spools slower both ways.
-      const tau=(target>cur?1.1:0.8)*(1+1.3*(1-health));
+      const tau=(target>cur?0.72:0.5)*(1+1.3*(1-health)); // snappier spool, damage still slows it
       this[spoolKey]=cur+(target-cur)*(1-Math.exp(-dt/tau));
       const sp=this[spoolKey];
       const dry=Math.min(sp,0.85)/0.85*d.thrustDry;
@@ -329,7 +331,7 @@ class Flight{
     }
     // Arcade boost: temporary thrust bump while held (Cycle 2)
     if(input.boost&&this.health.engine>0.45){
-      thrust*=1.18;
+      thrust*=1.3;
       this.spool=Math.min(1,this.spool+dt*0.8);
     }
 
@@ -383,14 +385,16 @@ class Flight{
 
     // ---- rotation (inertia-scaled lag toward commanded rates) ----
     const Iroll=d.Iroll||1,Ipitch=d.Ipitch||1,Iyaw=d.Iyaw||1;
-    const eff=clamp(qbar/7000,0,1);
+    const eff=clamp(qbar/5000,0,1); // authority arrives earlier at combat speeds
     const up=Q.rot(this.q,[0,1,0]);
     const maxG=d.maxG*(0.5+0.5*wing);
     const stick=this.ctrl.pitch*(0.25+0.75*h.tail);
     // g-command: neutral stick holds the current flight path (assisted modes)
     const nCmd=up[1]+stick*(stick>0?maxG-1:1-d.minG);
-    const V1=Math.max(speed,70);
-    let qCmd=PHYS.g*(nCmd-up[1])/V1+PHYS.g*(nCmd-this.G)/V1*0.9;
+    // Arcade turn-rate gain: a purely physical G/V rate felt slow at
+    // combat speed; alpha limiting below still protects the airframe.
+    const V1=Math.max(speed*0.66,58);
+    let qCmd=PHYS.g*(nCmd-up[1])/V1+PHYS.g*(nCmd-this.G)/V1*1.35;
     if(!this.opts.assist){
       // OFF: pure rate command — predictable, no G-hold, no auto-stab.
       // Soft alpha bleed only reduces authority near deep stall so the
@@ -398,8 +402,8 @@ class Flight{
       const stallBleed=smooth(d.alphaStall*0.92,d.alphaStall+6*DEG,Math.abs(a));
       qCmd=stick*d.pitchRate*(1-0.35*stallBleed);
     }
-    qCmd=clamp(qCmd,-d.pitchRate*0.65,d.pitchRate);
-    if(this.opts.assist)qCmd=clamp(qCmd,(-12*DEG-a)*3,(d.alphaLimit-a)*3);
+    qCmd=clamp(qCmd,-d.pitchRate*0.85,d.pitchRate);
+    if(this.opts.assist)qCmd=clamp(qCmd,(-14*DEG-a)*4.5,(d.alphaLimit-a)*4.5);
     qCmd*=eff;
     let pCmd=this.ctrl.roll*d.rollRate*eff*(0.4+0.6*wing)*(1-0.6*s);
     pCmd+=wingAsym*-0.9*eff; // a damaged wing drops (tip share included)
@@ -431,10 +435,10 @@ class Flight{
     }
     // Inertia lengthens time constants and slightly reduces peak rates
     const approach=(cur,cmd,tau)=>cur+(cmd-cur)*(1-Math.exp(-dt/tau));
-    const sluggish=1/(0.25+0.75*eff);
+    const sluggish=1/(0.45+0.55*eff);
     this.p=approach(this.p,pCmd/Math.sqrt(Iroll),d.rollTau*sluggish*Iroll);
     this.qr=approach(this.qr,qCmd/Math.sqrt(Ipitch),d.pitchTau*sluggish*Ipitch);
-    this.r=approach(this.r,rCmd/Math.sqrt(Iyaw),0.35*sluggish*Iyaw);
+    this.r=approach(this.r,rCmd/Math.sqrt(Iyaw),0.24*sluggish*Iyaw);
     // Hard rate limits (numerical + structural)
     this.p=clamp(this.p,-PHYS.maxRollRate,PHYS.maxRollRate);
     this.qr=clamp(this.qr,-PHYS.maxPitchRate,PHYS.maxPitchRate);
