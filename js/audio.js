@@ -1,5 +1,19 @@
 'use strict';
 // All sound is synthesised with Web Audio; nothing is downloaded.
+// Pure damage-audio state: what the soundscape should express for a given
+// flight condition. Zero across the board for an intact aircraft.
+function damageAudioState(f){
+  if(!f||!f.health)return {fire:0,flutter:0,cough:0,severity:0,windBuffet:0};
+  const h=f.health;
+  const severity=clamp((0.7-Math.min(h.lwing,h.rwing,h.tail,h.body))/0.7,0,1);
+  return {
+    fire:typeof f.fireLevel==='function'?f.fireLevel():0,
+    flutter:f.flutter||0,
+    cough:1-Math.min(f.surgeL==null?1:f.surgeL,f.surgeR==null?1:f.surgeR),
+    severity,
+    windBuffet:clamp((0.45-Math.min(h.body,h.tail))/0.45,0,1)*smooth(90,220,f.ias||0)
+  };
+}
 class Sound{
   constructor(){this.ctx=null;this.master=0.8;this.engineVol=0.8;this.warnVol=0.7;this.nextBeep=0;}
   start(){
@@ -18,6 +32,7 @@ class Sound{
         const g=c.createGain();g.gain.value=0;const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=1800;
         o.connect(f);f.connect(g);g.connect(this.out);o.start();return {o,g,f};};
       this.rumble=noise('lowpass',300,0.6);this.roar=noise('bandpass',900,0.5);this.wind=noise('bandpass',600,0.35);
+      this.fireNoise=noise('bandpass',420,0.4);this.creakOsc=osc('sawtooth',64);
       this.turbine=osc('sawtooth',90);this.whine=osc('sine',900);this.hum=osc('triangle',400);
     }catch(e){this.ctx=null;}
   }
@@ -34,9 +49,25 @@ class Sound{
     this.set(this.whine.o.frequency,700+rpm*2300*(f.health.engine<0.6?0.93+Math.random()*0.14:1));
     this.set(this.whine.g.gain,0.012*e*(cockpit?0.7:1));
     const w=clamp(f.ias/320,0,1.35);
-    this.set(this.wind.g.gain,(w*w*0.38+(f.stalled?0.25:0)+f.gear*w*0.2+(f.airbrake?0.12:0))*e*(cockpit?1:0.7));
-    this.set(this.wind.f.frequency,300+w*1400);
+    const dmg=damageAudioState(f);
+    this.set(this.wind.g.gain,(w*w*0.38+(f.stalled?0.25:0)+f.gear*w*0.2+(f.airbrake?0.12:0)
+      +dmg.flutter*0.22+dmg.windBuffet*0.18)*e*(cockpit?1:0.7));
+    this.set(this.wind.f.frequency,300+w*1400+dmg.flutter*500);
     this.set(this.hum.g.gain,cockpit?0.012*e:0);
+    // Engine cough follows the physics surge factor; fire crackles with a
+    // flickering noise band; structure creaks under load when damaged.
+    this.set(this.rumble.g.gain,(0.12+rpm*0.34+ab*0.28)*e*inside*(1-dmg.cough*0.45));
+    if(this.fireNoise){
+      const flicker=0.75+0.25*Math.sin(f.time*31)+0.15*Math.random();
+      this.set(this.fireNoise.g.gain,dmg.fire*0.3*e*flicker);
+      this.set(this.fireNoise.f.frequency,340+dmg.fire*520);
+    }
+    if(this.creakOsc){
+      const load=clamp(Math.abs(f.G-1)/5,0,1);
+      const creak=dmg.severity>0.25?dmg.severity*(0.25+load)*Math.max(0,Math.sin(f.time*2.7))*0.02:0;
+      this.set(this.creakOsc.g.gain,creak*e);
+      this.set(this.creakOsc.o.frequency,52+dmg.severity*46+load*22);
+    }
   }
   beep(freq,dur,vol,type='square'){
     if(!this.ctx)return;const c=this.ctx,o=c.createOscillator(),g=c.createGain(),t=c.currentTime;
@@ -49,11 +80,39 @@ class Sound{
     g.gain.setValueAtTime(Math.min(1.4,strength),t);g.gain.exponentialRampToValueAtTime(0.001,t+0.6+strength*0.5);
     s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+1.4);
   }
+  /** Metal tearing: noise burst + descending groan (piece separation). */
+  tear(){
+    if(!this.ctx)return;const c=this.ctx,t=c.currentTime;
+    const s=c.createBufferSource();s.buffer=this.noiseBuf;
+    const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=1.2;
+    f.frequency.setValueAtTime(2400,t);f.frequency.exponentialRampToValueAtTime(300,t+0.7);
+    const g=c.createGain();g.gain.setValueAtTime(0.9*this.master,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.85);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.9);
+    const o=c.createOscillator();o.type='sawtooth';
+    o.frequency.setValueAtTime(180,t);o.frequency.exponentialRampToValueAtTime(55,t+0.8);
+    const og=c.createGain();og.gain.setValueAtTime(0.16*this.master,t);
+    og.gain.exponentialRampToValueAtTime(0.001,t+0.85);
+    o.connect(og);og.connect(this.out);o.start(t);o.stop(t+0.9);
+  }
+  /** Fire warning: urgent double tone, distinct from stall/pull-up. */
+  fireAlarm(){
+    if(!this.ctx)return;
+    this.beep(980,0.14,1,'square');setTimeout(()=>this.beep(980,0.14,1,'square'),170);
+    setTimeout(()=>this.beep(760,0.2,1,'square'),340);
+  }
+  /** A zone reaching critical/failed: descending caution pair. */
+  damageCaution(failed){
+    if(!this.ctx)return;
+    this.beep(failed?520:660,0.16,0.8,'triangle');
+    setTimeout(()=>this.beep(failed?340:440,0.22,0.8,'triangle'),180);
+  }
   // one warning at a time, highest priority first
   warn(kind,now){
     if(!this.ctx||!kind||now<this.nextBeep)return;
     if(kind==='pull'){this.beep(880,0.18,1);setTimeout(()=>this.beep(660,0.18,1),190);this.nextBeep=now+0.55;}
     else if(kind==='stall'){this.beep(420,0.12,0.9);this.nextBeep=now+0.22;}
+    else if(kind==='fire'){this.beep(980,0.14,1,'square');setTimeout(()=>this.beep(760,0.16,1,'square'),170);this.nextBeep=now+1.4;}
     else if(kind==='gear'){this.beep(560,0.3,0.6,'triangle');this.nextBeep=now+1.1;}
     else{this.beep(740,0.14,0.6,'triangle');this.nextBeep=now+2.4;}
   }
