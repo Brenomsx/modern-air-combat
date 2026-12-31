@@ -148,13 +148,20 @@ function enforceParticleBudget(particles,totalCap){
     else if(cat==='contrail')overContrail++;
   }
   if(overDamage<=0&&overVapour<=0&&overContrail<=0)return particles;
+  // Drop oldest first, but low-priority particles before high-priority
+  // ones within the damage reserve (fire/sparks survive their own smoke).
   let w=0;
-  for(let r=0;r<particles.length;r++){
-    const p=particles[r],cat=p.cat;
-    if(cat==='damage'&&overDamage>0){overDamage--;continue;}
-    if(cat==='vapour'&&overVapour>0){overVapour--;continue;}
-    if(cat==='contrail'&&overContrail>0){overContrail--;continue;}
-    particles[w++]=p;
+  for(let pass=0;pass<3;pass++){
+    w=0;
+    for(let r=0;r<particles.length;r++){
+      const p=particles[r],cat=p.cat,prio=p.prio||0;
+      if(cat==='damage'&&overDamage>0&&prio<=pass){overDamage--;continue;}
+      if(cat==='vapour'&&overVapour>0){overVapour--;continue;}
+      if(cat==='contrail'&&overContrail>0){overContrail--;continue;}
+      particles[w++]=p;
+    }
+    particles.length=w;
+    if(overDamage<=0)break;
   }
   particles.length=w;
   return particles;
@@ -165,7 +172,7 @@ class Game{
     const mobile=matchMedia('(pointer:coarse)').matches;
     this.settings={aircraft:'kestrel',quality:mobile?'medium':'high',time:'day',turbulence:'light',
       assistLevel:mobile?'high':'low',assist:true,sensitivity:1,faults:false,invert:false,
-      master:0.8,engine:0.8,warn:0.7,touch:mobile,start:'runway'};
+      master:0.8,engine:0.8,warn:0.7,touch:mobile,start:'runway',mode:'free',mission:'intercept',difficulty:'normal'};
     try{
       const saved=JSON.parse(localStorage.getItem(SAVE_KEY)||localStorage.getItem('mac-settings-v1')||'{}');
       Object.assign(this.settings,saved);
@@ -184,7 +191,7 @@ class Game{
       stick:$('stick'),knob:$('knob'),throttle:$('throttle'),
       rudder:$('rudder'),rudderKnob:$('rudderKnob'),
       brake:$('btnBrake'),boost:$('btnBoost'),
-      fire:$('btnFire'),secondary:$('btnSecondary'),
+      fire:$('btnFire'),secondary:$('btnSecondary'),targetBtn:$('btnTarget'),
       gearBtn:$('btnTouchGear'),airbrakeBtn:$('btnTouchBrake'),
       camBtn:$('btnTouchCam'),recenterBtn:$('btnRecenter'),
       lookZone:$('lookZone'),view:this.canvas
@@ -196,6 +203,11 @@ class Game{
     this.cam={off:[0,3,20],q:Q.id(),fov:60*DEG,pos:[0,0,0]};this.from=null;this.chaseQ=this.flight.q.slice();
     this.particles=[];this.debris=[];this.acc=0;this.last=performance.now();this.time=0;this.instTimer=0;this.fps=60;this.scale=1;this.slow=0;
     this.objectives=[];this.toastTimer=0;this.cineSpot=null;this.crashTimer=0;
+    // Cycle 3-3: integrated combat (weapons/AI/missions) + progression.
+    this.combat=new CombatSystem(this.world);
+    this.missileQueued=false;this.resultTimer=0;
+    this.progress={unlocked:1,best:{},totalScore:0};
+    try{Object.assign(this.progress,JSON.parse(localStorage.getItem('mac-progress-v1')||'{}'));}catch(_){}
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
     this.perf={frameMs:16.7,worstMs:0,worstCur:0,worstTimer:0,worstShown:0,worstShownAge:0,overlay:null,overlayTimer:0,
@@ -216,7 +228,8 @@ class Game{
     requestAnimationFrame(t=>this.frame(t));
   }
   def(){return AIRCRAFT[this.settings.aircraft]||AIRCRAFT.kestrel;}
-  model(){const k=this.settings.aircraft;return this.models[k]||(this.models[k]=buildAircraft(this.R,this.def()));}
+  model(){return this.modelFor(this.settings.aircraft);}
+  modelFor(k){return this.models[k]||(this.models[k]=buildAircraft(this.R,AIRCRAFT[k]||AIRCRAFT.kestrel));}
   save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(this.settings));}catch(_){}}
   fatal(msg){this.dead=true;$('error').textContent=msg;$('error').hidden=false;}
   applySettings(){
@@ -242,7 +255,7 @@ class Game{
   }
   // ---------- UI ----------
   show(name){
-    for(const id of ['menu','settings','controls','pause','crash'])$(id).hidden=id!==name;
+    for(const id of ['menu','settings','controls','pause','crash','result'])$(id).hidden=id!==name;
     const flying=this.state==='flying';
     $('flightui').hidden=!flying;
     const useTouch=flying&&this.settings.touch;
@@ -251,7 +264,7 @@ class Game{
     document.body.classList.toggle('touch-controls',!!useTouch);
   }
   bindUI(){
-    const click=(id,fn)=>$(id).addEventListener('click',fn);
+    const click=(id,fn)=>$(id).addEventListener('click',e=>{fn();e.currentTarget.blur();});
     click('btnPlay',()=>this.startFlight('runway'));
     click('btnAir',()=>this.startFlight('air'));
     click('btnSettings',()=>this.openPanel('settings'));
@@ -260,11 +273,26 @@ class Game{
     click('btnPauseControls',()=>this.openPanel('controls'));
     for(const b of document.querySelectorAll('.back'))b.addEventListener('click',()=>this.show(this.state==='paused'?'pause':'menu'));
     click('btnResume',()=>this.resume());
-    click('btnRestart',()=>this.startFlight(this.settings.start));
+    click('btnRestart',()=>this.combat.mission?this.startMission(this.combat.mission.id):this.startFlight(this.settings.start));
     click('btnCrashRestart',()=>this.startFlight(this.settings.start));
     click('btnMain',()=>this.toMenu());
     click('btnCrashMain',()=>this.toMenu());
     click('btnFault',()=>{this.resume();this.flight.randomFault();});
+    click('btnSettings2',()=>this.openPanel('settings'));
+    click('btnControls2',()=>this.openPanel('controls'));
+    click('btnModeFree',()=>this.setMode('free'));
+    click('btnModeMission',()=>this.setMode('mission'));
+    click('btnMission',()=>this.startMission(this.settings.mission));
+    click('btnRetryMission',()=>this.startMission(this.settings.mission));
+    click('btnNextMission',()=>{
+      const i=MISSIONS.findIndex(m=>m.id===this.settings.mission);
+      const next=MISSIONS[Math.min(i+1,MISSIONS.length-1)];
+      this.settings.mission=next.id;this.save();this.startMission(next.id);});
+    click('btnResultFree',()=>this.startFlight('air'));
+    click('btnResultMain',()=>this.toMenu());
+    $('selDifficulty').addEventListener('change',e=>{
+      this.settings.difficulty=e.target.value;this.save();this.renderMissionList();});
+    this.setMode(this.settings.mode||'free');
     // Top-bar + desktop actions. Use pointerdown so mobile taps are reliable.
     // Touch-cluster buttons (CAM/GEAR/BRK) are handled ONLY by Input → this.input.on
     // to avoid double-toggle (click + pointerdown both firing).
@@ -289,6 +317,33 @@ class Game{
       });
     }
   }
+  setMode(mode){
+    this.settings.mode=mode==='mission'?'mission':'free';this.save();
+    $('btnModeFree').setAttribute('aria-pressed',this.settings.mode==='free');
+    $('btnModeMission').setAttribute('aria-pressed',this.settings.mode==='mission');
+    $('freeBox').hidden=this.settings.mode!=='free';
+    $('missionBox').hidden=this.settings.mode!=='mission';
+    if(this.settings.mode==='mission')this.renderMissionList();
+  }
+  renderMissionList(){
+    const list=$('missionList');list.innerHTML='';
+    MISSIONS.forEach((m,i)=>{
+      const b=document.createElement('button');
+      const locked=i>=this.progress.unlocked;
+      const best=this.progress.best[m.id];
+      b.innerHTML=`<b>${m.name}</b><span>${locked?'🔒 Complete a anterior':
+        best?'Recorde: '+best+' pts':'Objetivo: '+m.kills+' abates'}</span>`;
+      b.disabled=locked;
+      b.setAttribute('aria-pressed',this.settings.mission===m.id);
+      b.addEventListener('click',()=>{this.settings.mission=m.id;this.save();this.renderMissionList();});
+      list.appendChild(b);
+    });
+    $('selDifficulty').value=this.settings.difficulty||'normal';
+    const m=MISSIONS.find(x=>x.id===this.settings.mission)||MISSIONS[0];
+    $('missionInfo').textContent=(this.progress.totalScore?'Pontos totais: '+this.progress.totalScore+' · ':'')+m.desc+
+      ' FIRE (segurar) = canhão · SEC/T = míssil após travar · TGT/Tab = trocar alvo.';
+  }
+  saveProgress(){try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}}
   pickAircraft(k){
     if(!AIRCRAFT[k])k='kestrel';
     this.settings.aircraft=k;this.save();
@@ -307,10 +362,24 @@ class Game{
       p.then(()=>{try{screen.orientation.lock('landscape').catch(()=>{});}catch(_){}}).catch(()=>this.toast('Full screen is not available here'));
     }catch(_){this.toast('Full screen is not available here');}
   }
-  startFlight(where){
+  startMission(id){
+    const idx=MISSIONS.findIndex(m=>m.id===id);
+    if(idx>=this.progress.unlocked){this.toast('Missão bloqueada — complete a anterior',2.5);return;}
+    this.settings.mission=id;this.settings.mode='mission';this.save();
+    this.startFlight('air',id);
+  }
+  startFlight(where,missionId){
     this.settings.start=where;this.save();
     this.flight=new Flight(this.def(),this.world,this.settings);this.flight.reset(where);
-    this.input.release();this.input.setThrottle(where==='air'?0.7:0);
+    if(missionId){
+      // Combat starts airborne, already at fighting speed/altitude.
+      this.flight.pos=[0,1500,2600];this.flight.vel=[0,0,-195];
+      this.flight.q=Q.euler(0,0,0);this.flight.throttle=0.8;
+      this.flight.prev={pos:this.flight.pos.slice(),q:this.flight.q.slice()};
+      this.combat.startMission(missionId,this.settings.difficulty,this.flight);
+    }else this.combat.startFree();
+    this.missileQueued=false;this.resultTimer=0;
+    this.input.release();this.input.setThrottle(missionId?0.8:where==='air'?0.7:0);
     this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;
     this.particles=[];this.debris=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
     this.chaseQ=this.flight.q.slice();
@@ -322,16 +391,22 @@ class Game{
       {t:'Land and stop on the runway',done:false,test:(f,o)=>o.slice(0,1)[0].done&&f.onGround&&f.tas<1&&f.lastLanding&&f.lastLanding.paved&&this.world.onRunway(f.pos[0],f.pos[2])}];
     this.renderMission();
     this.sound.start();this.show(null);
-    this.toast(where==='air'?'Air start: 3 NM south of the runway, heading north':'Cleared for take-off. Raise throttle to 100%, pull back at 150 kt.',6);
+    this.toast(missionId?this.combat.mission.name+' — '+this.combat.objectiveText():
+      where==='air'?'Air start: 3 NM south of the runway, heading north':'Cleared for take-off. Raise throttle to 100%, pull back at 150 kt.',6);
     if(document.activeElement)document.activeElement.blur();
   }
   renderMission(){
+    if(this.combat.mission){
+      $('mission').textContent=this.combat.mission.name+'\n'+this.combat.objectiveText()+
+        ' · '+this.combat.score+' pts';
+      return;
+    }
     const next=this.objectives.find(o=>!o.done);
     $('mission').textContent=next?`${this.objectives.filter(o=>o.done).length+1}/${this.objectives.length}  ${next.t}`:'Mission complete. Free flight.';
   }
   pause(){if(this.state!=='flying')return;this.state='paused';this.input.release();this.show('pause');}
   resume(){this.state='flying';this.last=performance.now();this.acc=0;this.sound.start();this.show(null);if(document.activeElement)document.activeElement.blur();}
-  toMenu(){this.state='menu';this.input.release();this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];this.show('menu');}
+  toMenu(){this.state='menu';this.input.release();this.combat.startFree();this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];this.setMode(this.settings.mode||'free');this.show('menu');}
   action(a){
     const f=this.flight;
     if(a==='pause'){if(this.state==='flying')this.pause();else if(this.state==='paused')this.resume();return;}
@@ -344,17 +419,113 @@ class Game{
     else if(a==='airbrake')f.airbrake=!f.airbrake;
     else if(a==='recenter'){this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;}
     else if(a==='help'){this.pause();this.show('controls');}
-    else if(a==='fire')this.combatPrimary();
-    else if(a==='secondary')this.combatSecondary();
+    else if(a==='secondary')this.missileQueued=true;
+    else if(a==='target'){
+      const e=this.combat.cycleTarget(f);
+      if(e)this.toast('Alvo: '+(e.type==='vanta'?'AV-31':'AV-16')+' · '+
+        Math.round(V.len(V.sub(e.flight.pos,f.pos))/100)/10+' km',1.6);
+    }
   }
-  /** Combat interface stubs — ready for a future weapons module. */
-  combatPrimary(){
-    this.sound.beep(180,0.05,0.35,'square');
-    this.toast('Weapons offline — combat module pending',1.6);
+  /** Particle burst helper honouring the stage A budget categories. */
+  burst(pos,count,col,speed,life,size,cat,prio,up){
+    for(let i=0;i<count;i++){
+      const a=Math.random()*Math.PI*2,b=Math.random()*Math.PI-Math.PI/2;
+      const v=[Math.cos(a)*Math.cos(b),Math.sin(b)+(up||0),Math.sin(a)*Math.cos(b)];
+      this.particles.push({cat:cat||'damage',prio:prio==null?2:prio,p:pos.slice(),
+        vel:V.mul(v,speed*(0.35+Math.random()*0.85)),
+        life:life*(0.5+Math.random()*0.8),max:life,size,grow:size*1.6,col});
+    }
+    enforceParticleBudget(this.particles,this.particleCap);
   }
-  combatSecondary(){
-    this.sound.beep(240,0.06,0.3,'triangle');
-    this.toast('Secondary systems offline',1.4);
+  explosionFx(pos,big){
+    this.burst(pos,big?42:20,[1,0.5,0.1,0.95],big?46:30,big?1.1:0.7,big?2.4:1.4,'damage',2,0.25);
+    this.burst(pos,big?26:12,[0.12,0.12,0.13,0.62],big?20:13,3.2,2.2,'damage',1,0.7);
+    this.burst(pos,big?16:8,[1,0.85,0.35,0.95],big?70:48,0.45,0.3,'damage',2,0);
+    const d=V.len(V.sub(pos,this.flight.pos));
+    if(this.sound.explosion)this.sound.explosion(clamp(1.15-d/2600,0.08,1));
+    if(d<420)this.flash();
+  }
+  handleCombatEvents(){
+    for(const ev of this.combat.events.splice(0)){
+      const d=ev.data||{};
+      if(ev.type==='shot'){
+        if(this.sound.cannon){
+          const dist=d.owner==='player'?0:V.len(V.sub(d.owner.flight.pos,this.flight.pos));
+          this.sound.cannon(d.owner!=='player',clamp(1.2-dist/2400,0.05,1));
+        }
+      }else if(ev.type==='missileLaunch'){
+        if(this.sound.missile)this.sound.missile();
+        this.toast(d.owner==='player'?'Míssil lançado!':'Míssil inimigo lançado!',2);
+      }else if(ev.type==='missileDenied'){
+        this.toast(d.reason==='ammo'?'Sem mísseis':d.reason==='lock'?
+          'Trave o alvo antes de lançar':'Aguarde o lançador',1.6);
+        this.sound.beep(220,0.08,0.4,'square');
+      }else if(ev.type==='lock'){
+        if(this.sound.lockTone)this.sound.lockTone(true);
+        this.toast('ALVO TRAVADO — SEC/T para lançar',1.8);
+      }else if(ev.type==='lockLost'){if(this.sound.lockTone)this.sound.lockTone(false);}
+      else if(ev.type==='impact'){
+        this.burst(d.pos,5,[1,0.72,0.25,0.95],26,0.4,0.28,'damage',2);
+        if(d.enemy&&this.sound.hitMarker)this.sound.hitMarker();
+      }else if(ev.type==='enemyHit'){
+        if(d.amount>0.12)this.toast('Impacto: '+DAMAGE_LABEL[d.zone],1.4);
+      }else if(ev.type==='playerHit'){
+        this.flash();this.sound.thump(0.8);
+        this.toast('Atingido: '+DAMAGE_LABEL[d.zone],2);
+      }else if(ev.type==='explosion'){
+        this.explosionFx(d.pos,!!d.final);
+      }else if(ev.type==='missileTrail'){
+        const m=d.missile;
+        this.particles.push({cat:'damage',prio:0,p:m.pos.slice(),
+          vel:V.mul(m.vel,0.12),life:0.9,max:0.9,size:0.5,grow:1.6,
+          col:[0.92,0.94,0.96,0.5]});
+        enforceParticleBudget(this.particles,this.particleCap);
+      }else if(ev.type==='kill'){
+        this.explosionFx(d.enemy.flight.pos,false);
+        this.toast(d.score>0?`ABATE CONFIRMADO +${d.score}`:'Hostil neutralizado',3);
+        if(this.sound.objective)this.sound.objective();
+        this.renderMission();
+      }else if(ev.type==='wave'){
+        this.toast('Onda '+d.wave+': '+d.count+' hostis a caminho',3);
+      }else if(ev.type==='waypoint'){
+        this.toast('Ponto de patrulha '+d.idx+'/'+d.total+' +300',2.5);
+        if(this.sound.objective)this.sound.objective();this.renderMission();
+      }else if(ev.type==='resupply'){this.toast('Míssil reposto',1.6);}
+      else if(ev.type==='enemyRetreated'){this.toast('Hostil danificado recuou',2.5);}
+      else if(ev.type==='enemyEvent'){
+        const e=d.event;
+        if(e.type==='detach'){
+          this.spawnDebris(e.data.piece,d.enemy.flight,this.modelFor(d.enemy.type),d.enemy.type);
+          if(this.sound.tear)this.sound.tear();
+        }
+      }else if(ev.type==='missionEnd'){
+        this.resultTimer=2.2;
+        if(d.win){
+          const i=MISSIONS.findIndex(m=>m.id===this.combat.mission.id);
+          this.progress.unlocked=Math.max(this.progress.unlocked,
+            Math.min(MISSIONS.length,i+2));
+          const id=this.combat.mission.id;
+          this.progress.best[id]=Math.max(this.progress.best[id]||0,d.score);
+          this.progress.totalScore+=d.score;this.saveProgress();
+        }
+      }
+    }
+  }
+  showResult(){
+    const c=this.combat,sum=c.summary(),win=sum.win;
+    this.state='result';this.input.release();
+    $('resultTitle').textContent=win?'MISSÃO CUMPRIDA':'MISSÃO FALHOU';
+    $('resultTitle').style.color=win?'var(--ok)':'#ff6257';
+    const acc=Math.round(sum.accuracy*100);
+    $('resultBody').innerHTML=
+      `${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}<br>`+
+      `${sum.reason||''}<br>`+
+      `Pontos: <b>${sum.score}</b> · Abates: ${sum.kills}/${c.mission.kills}<br>`+
+      `Precisão do canhão: ${acc}% (${sum.hits}/${sum.shots}) · Mísseis: ${sum.missiles}<br>`+
+      `Tempo: ${Math.floor(sum.time/60)}:${String(Math.floor(sum.time%60)).padStart(2,'0')}`;
+    const i=MISSIONS.findIndex(m=>m.id===c.mission.id);
+    $('btnNextMission').hidden=!win||i>=MISSIONS.length-1;
+    this.show('result');
   }
   toast(msg,secs=3){const t=$('toast');t.textContent=msg;t.classList.add('show');this.toastTimer=secs;}
   // ---------- simulation ----------
@@ -392,19 +563,19 @@ class Game{
   }
   flash(){const e=$('flash');e.classList.remove('go');void e.offsetWidth;e.classList.add('go');}
   /** Spawn tumbling debris for a separated piece (twin rudders = two). */
-  spawnDebris(piece){
-    const f=this.flight,model=this.model();
+  spawnDebris(piece,flight,model,modelKey){
+    const f=flight||this.flight;model=model||this.model();
     for(const part of model.parts){
       if(pieceOfPart(part.name)!==piece)continue;
       const center=part.center||part.pivot;
       const side=center[0]<0?-1:1;
-      this.debris.push({part,modelKey:this.settings.aircraft,center:center.slice(),
+      this.debris.push({part,modelKey:modelKey||this.settings.aircraft,center:center.slice(),
         pos:V.add(f.pos,Q.rot(f.q,center)),
         vel:V.add(f.vel,Q.rot(f.q,[side*3.5,1.5,3])),
         q:f.q.slice(),axis:V.norm([side*0.6,0.35,side*0.72]),
         rate:2.2+piece.length*0.23,life:16,zone:part.zone});
     }
-    if(this.debris.length>8)this.debris.splice(0,this.debris.length-8);
+    if(this.debris.length>14)this.debris.splice(0,this.debris.length-14);
     // Spark burst at the separation point.
     const at=V.add(f.pos,Q.rot(f.q,[piece.endsWith('L')?-4:piece.endsWith('R')?4:0,0.3,3]));
     for(let i=0;i<10;i++)this.particles.push({cat:'damage',prio:2,p:at.slice(),
@@ -446,15 +617,24 @@ class Game{
     let n=0;
     while(this.acc>=PHYS.dt&&n++<30){f.step(PHYS.dt,input);this.acc-=PHYS.dt;}
     this.handleEvents();
+    this.combat.update(dt,f,{fire:!!raw.fire,missilePressed:this.missileQueued});
+    this.missileQueued=false;
+    this.handleCombatEvents();
+    if(this.combat.mission)this.renderMission();
+    if(this.resultTimer>0){
+      this.resultTimer-=dt;
+      if(this.resultTimer<=0){this.showResult();return;}
+    }
     let changed=false;
-    for(const o of this.objectives){ // objectives complete in any order
+    for(const o of this.combat.mission?[]:this.objectives){ // free-flight objectives only
       if(!o.done&&!f.crashed&&o.test(f,this.objectives)){o.done=true;changed=true;this.toast('Objective complete: '+o.t);}
     }
     if(changed)this.renderMission();
-    if(this.crashTimer>0){this.crashTimer-=dt;if(this.crashTimer<=0){$('crashReason').textContent=f.crashReason;this.state='crashed';this.show('crash');}}
+    if(this.crashTimer>0){this.crashTimer-=dt;
+      if(this.crashTimer<=0&&!this.combat.mission){$('crashReason').textContent=f.crashReason;this.state='crashed';this.show('crash');}}
   }
-  spawnParticles(dt,pos,q){
-    const f=this.flight,model=this.model();
+  spawnParticles(dt,pos,q,flight,model,prefix){
+    const f=flight||this.flight;model=model||this.model();prefix=prefix||'';
     const at=l=>V.add(pos,Q.rot(q,l));
     // Emission consults the per-category budget (stage A). Within the
     // damage reserve, fire/sparks (prio 2) recycle oldest smoke first, so
@@ -478,6 +658,7 @@ class Game{
       {rate:15,alpha:0.32,size:1.1,grow:3.0,life:3.2,col:0.22},
       {rate:24,alpha:0.5,size:1.45,grow:3.6,life:3.8,col:0.1}];
     this.emitAcc=this.emitAcc||{};
+    if(!prefix&&Object.keys(this.emitAcc).length>240)this.emitAcc={};
     const emit=(key,rate,fn)=>{
       this.emitAcc[key]=(this.emitAcc[key]||0)+rate*dt;
       while(this.emitAcc[key]>=1){this.emitAcc[key]-=1;fn();}
@@ -508,38 +689,38 @@ class Game{
       });
     };
     if(f.crashed){
-      emit('crashSmoke',22,()=>add('damage',at([j()*1.5,0.5,j()*1.5]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7],1));
-      emit('crashFire',16,()=>add('damage',at([j(),0,j()]),[j(),3+Math.abs(j()),j()],0.6,1.6,2,[1,0.45,0.08,0.85],2));
+      emit(prefix+'crashSmoke',22,()=>add('damage',at([j()*1.5,0.5,j()*1.5]),[j(),7,j()],3.5,2,3.5,[0.1,0.1,0.11,0.7],1));
+      emit(prefix+'crashFire',16,()=>add('damage',at([j(),0,j()]),[j(),3+Math.abs(j()),j()],0.6,1.6,2,[1,0.45,0.08,0.85],2));
     }else{
       // Engines: smoke + fire from the affected nozzle only (twin-aware).
       if(f.isTwin()){
-        smokeFrom('engL',model.nozzles[0],f.health.engineL);
-        smokeFrom('engR',model.nozzles[1],f.health.engineR);
-        fireFrom('fireL',model.nozzles[0],f.fire.engineL);
-        fireFrom('fireR',model.nozzles[1],f.fire.engineR);
+        smokeFrom(prefix+'engL',model.nozzles[0],f.health.engineL);
+        smokeFrom(prefix+'engR',model.nozzles[1],f.health.engineR);
+        fireFrom(prefix+'fireL',model.nozzles[0],f.fire.engineL);
+        fireFrom(prefix+'fireR',model.nozzles[1],f.fire.engineR);
       }else{
-        smokeFrom('eng',model.nozzles[0],f.health.engine);
-        fireFrom('fireEng',model.nozzles[0],f.fire.engine);
+        smokeFrom(prefix+'eng',model.nozzles[0],f.health.engine);
+        fireFrom(prefix+'fireEng',model.nozzles[0],f.fire.engine);
       }
       // Wings: smoke from mid-wing; if the tip separated, from the stub.
       for(const [i,side] of [[0,'L'],[1,'R']]){
         const wk=side==='L'?'lwing':'rwing',tk=side==='L'?'tipL':'tipR';
         const local=f.detached[tk]?V.mul(model.tips[i],0.62):V.mul(model.tips[i],0.72);
-        smokeFrom('wing'+side,local,Math.min(f.health[wk],f.health[tk]+0.25));
-        fireFrom('fireWing'+side,V.mul(model.tips[i],0.55),f.fire[wk]);
+        smokeFrom(prefix+'wing'+side,local,Math.min(f.health[wk],f.health[tk]+0.25));
+        fireFrom(prefix+'fireWing'+side,V.mul(model.tips[i],0.55),f.fire[wk]);
       }
-      smokeFrom('tail',[0,1.5,5],f.health.tail);
-      smokeFrom('body',[0,0.4,0.5],f.health.body);
-      fireFrom('fireBody',[0,0.2,1.2],f.fire.body);
-      if(f.gear>0.4)smokeFrom('gear',[0,-1.4,1.3],f.health.gear);
+      smokeFrom(prefix+'tail',[0,1.5,5],f.health.tail);
+      smokeFrom(prefix+'body',[0,0.4,0.5],f.health.body);
+      fireFrom(prefix+'fireBody',[0,0.2,1.2],f.fire.body);
+      if(f.gear>0.4)smokeFrom(prefix+'gear',[0,-1.4,1.3],f.health.gear);
     }
     // Wingtip vapour under high load, and high-altitude contrails (stage A
     // budget unchanged). A separated tip makes no vapour.
-    this.smokeAcc=(this.smokeAcc||0)+dt;
+    if(!prefix){this.smokeAcc=(this.smokeAcc||0)+dt;
     while(this.smokeAcc>0.025){
       this.smokeAcc-=0.025;
       this.contrailTick=!this.contrailTick;
-      if(!f.crashed&&!f.onGround&&f.ias>90){
+      if(!prefix&&!f.crashed&&!f.onGround&&f.ias>90){
         if(Math.abs(f.G)>4)for(const [i,t] of model.tips.entries()){
           if(f.detached[i===0?'tipL':'tipR'])continue;
           add('vapour',at(t),[0,0,0],0.55,0.25,0.9,[0.95,0.97,1,clamp((Math.abs(f.G)-4)/4,0,1)*0.6],0);
@@ -547,7 +728,11 @@ class Game{
         if(f.pos[1]>7000&&this.contrailTick)for(const t of model.nozzles)
           add('contrail',at(V.add(t,[0,0,4])),[0,0,0],5,1.5,3,[0.93,0.95,1,0.35],0);
       }
-    }
+    }}
+  }
+  /** Age/move every particle exactly once per frame (emission is per
+   *  aircraft, ageing is global — enemies must not multiply it). */
+  updateParticles(dt){
     for(const p of this.particles){p.life-=dt;p.size=Math.max(0.05,p.size+p.grow*dt);p.p=V.add(p.p,V.mul(p.vel,dt));}
     this.particles=this.particles.filter(p=>p.life>0);
     enforceParticleBudget(this.particles,this.particleCap);
@@ -623,8 +808,9 @@ class Game{
     return this.cam;
   }
   // ---------- drawing ----------
-  drawAircraft(model,pos,q,cam,flat){
-    const R=this.R,f=this.flight;
+  drawAircraft(model,pos,q,cam,flat,flight,tint){
+    const R=this.R,f=flight||this.flight;
+    if(R.lit.u.uTint){const t=tint||[1,1,1];R.gl.uniform3f(R.lit.u.uTint,t[0],t[1],t[2]);}
     const rel=V.sub(pos,cam);
     const angles=surfaceAngles(f,this.time);
     for(const p of model.parts){
@@ -652,9 +838,23 @@ class Game{
         if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0.04);}
       R.draw(st.mesh,M4.compose(q,rel));
     }
-    // Never leak char/warp state into terrain/city/shadow draws.
+    // Never leak char/warp/tint state into terrain/city/shadow draws.
     R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);
     if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
+    if(R.lit.u.uTint)R.gl.uniform3f(R.lit.u.uTint,1,1,1);
+  }
+  drawEnemies(eye){
+    const R=this.R,gl=R.gl;
+    for(const e of this.combat.enemies){
+      const f=e.flight,model=this.modelFor(e.type);
+      if(V.len(V.sub(f.pos,eye))>26000)continue;
+      // Hostile tint: same airframes, clearly readable as enemy.
+      this.drawAircraft(model,f.pos,f.q,eye,0,f,[1.25,0.62,0.5]);
+      gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+      gl.uniform1f(R.lit.u.uAlpha,0.42);
+      R.draw(model.canopy,M4.compose(f.q,V.sub(f.pos,eye)));
+      gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(R.lit.u.uAlpha,1);
+    }
   }
   drawDebris(eye){
     if(!this.debris.length)return;
@@ -723,6 +923,8 @@ class Game{
       gl.disable(gl.POLYGON_OFFSET_FILL);gl.disable(gl.BLEND);
       R.beginLit(env,eye,vp);
     }
+    // Enemies draw in every camera (cockpit pass overdraws the interior).
+    this.drawEnemies(eye);
     if(!cam.cockpit){
       this.drawAircraft(model,pos,q,eye,0);
       this.drawDebris(eye);
@@ -746,6 +948,26 @@ class Game{
     R.drawBills(puffs,env,eye,vp,basis,false,true);
     // smoke, vapour, fire and afterburner glow
     const smoke=[],glow=[];
+    // Tracers and missiles (additive glow bills, pooled in combat).
+    for(const pr of this.combat.projectiles){
+      if(!pr.active)continue;
+      const rel=V.sub(pr.pos,eye),d=V.len(rel);
+      if(d>9000)continue;
+      glow.push({p:rel,s:clamp(d*0.004,0.35,2.6),
+        c:pr.owner==='player'?[1,0.82,0.35,0.95]:[1,0.35,0.2,0.95]});
+    }
+    for(const m of this.combat.missiles){
+      if(!m.active)continue;
+      const rel=V.sub(m.pos,eye),d=V.len(rel);
+      if(d>14000)continue;
+      glow.push({p:rel,s:clamp(d*0.006,0.7,4),c:[1,0.62,0.2,0.98]});
+      glow.push({p:V.sub(V.add(m.pos,V.mul(V.norm(m.vel),-3)),eye),
+        s:clamp(d*0.004,0.5,2.6),c:[1,0.85,0.45,0.8]});
+    }
+    if(this.combat.muzzle>0&&!cam.cockpit){
+      const mp=V.add(pos,Q.rot(q,[0,-0.25,-5.2]));
+      glow.push({p:V.sub(mp,eye),s:1.5*this.combat.muzzle,c:[1,0.8,0.4,0.9*this.combat.muzzle]});
+    }
     for(const p of this.particles){
       const k=p.life/p.max,fire=p.col[0]>0.9&&p.col[2]<0.3;
       (fire?glow:smoke).push({p:V.sub(p.p,eye),s:p.size,c:[p.col[0],p.col[1],p.col[2],p.col[3]*k]});
@@ -792,14 +1014,22 @@ class Game{
       // interpolate between physics steps
       const a=this.state==='flying'?clamp(this.acc/PHYS.dt,0,1):1;
       const pos=V.lerp(f.prev.pos,f.pos,a),q=Q.slerp(f.prev.q,f.q,a);
-      if(this.state==='flying'||this.state==='crashed'){this.spawnParticles(dt,pos,q);this.updateDebris(dt);}
+      if(this.state==='flying'||this.state==='crashed'||this.state==='result'){
+        this.spawnParticles(dt,pos,q);
+        for(const e of this.combat.enemies){
+          if(V.len(V.sub(e.flight.pos,f.pos))>7500)continue;
+          this.spawnParticles(dt,e.flight.pos,e.flight.q,e.flight,
+            this.modelFor(e.type),'e'+e.id+'_');
+        }
+        this.updateParticles(dt);this.updateDebris(dt);
+      }
       this.render(this.state==='paused'?0:dt,pos,q);
       const warn=this.warnings(f);
       if(this.state==='flying'){
-        this.hud.draw(f,this.cam,warn,this.world);
+        this.hud.draw(f,this.cam,warn,this.world,this.combat);
         this.instTimer-=dt;
         if(this.cam.cockpit&&this.instTimer<=0){this.cockpit.refresh(f,this.world,warn);this.instTimer=1/15;}
-        this.sound.warn(warn.pull?'pull':warn.stall?'stall':f.fireLevel()>0.05?'fire':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
+        this.sound.warn(warn.pull?'pull':warn.stall?'stall':this.combat.threat>=2?'threat':f.fireLevel()>0.05?'fire':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
         $('btnGear').classList.toggle('on',f.gearDown);$('btnAirbrake').classList.toggle('on',f.airbrake);
         const tg=$('btnTouchGear'),tb=$('btnTouchBrake');
         if(tg)tg.classList.toggle('on',f.gearDown);if(tb)tb.classList.toggle('on',!!f.airbrake);
@@ -820,6 +1050,7 @@ class Game{
           this.perf.overlay.textContent=
             `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${this.perf.worstShown.toFixed(1)}ms\n`+
             `scale ${this.scale.toFixed(2)}  quality ${this.settings.quality}\n`+
+            `enemies ${this.combat.enemies.length} proj ${this.combat.projectiles.filter(x=>x.active).length} msl ${this.combat.missiles.filter(x=>x.active).length}\n`+
             `particles ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
             `  damage ${c.damage}/${caps.damage}  vapour ${c.vapour}/${caps.vapour}  contrail ${c.contrail}/${caps.contrail}`;
         }
