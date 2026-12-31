@@ -2,10 +2,14 @@
 // Minimal WebGL1 renderer: lit geometry, sky, ocean, billboards, textured panels.
 const VS_LIT=`
 attribute vec3 aPos;attribute vec3 aNrm;attribute vec3 aCol;attribute vec2 aMat;
-uniform mat4 uVP;uniform mat4 uModel;
+uniform mat4 uVP;uniform mat4 uModel;uniform float uWarp;uniform float uCharSeed;
 varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
 void main(){
-  vec4 w=uModel*vec4(aPos,1.0);
+  // Progressive crumple: vertices dent along their normal by a part-local
+  // pattern. uWarp is 0 for intact parts and all terrain, so the common
+  // case is bit-identical; marks (vLocal) stay welded to the surface.
+  vec3 lp=aPos+aNrm*uWarp*sin(aPos.z*2.1+uCharSeed*3.0)*sin(aPos.x*1.7+aPos.y*2.3+uCharSeed);
+  vec4 w=uModel*vec4(lp,1.0);
   vN=(uModel*vec4(aNrm,0.0)).xyz;vC=aCol;vM=aMat;vRel=w.xyz;
   // aPos is already part-local (MeshBuilder subtracts the pivot), so damage
   // marks computed from vLocal stay welded to the surface in flight.
@@ -233,7 +237,7 @@ class Renderer{
   beginLit(e,cam,vp){
     const gl=this.gl,p=this.lit;this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);
-    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);gl.uniform1f(p.u.uAlpha,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
+    gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
   }
   draw(mesh,model){
     const gl=this.gl,p=this.lit;
