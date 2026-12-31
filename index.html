@@ -42,7 +42,10 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 .planes button{padding:8px 10px;text-align:left;min-height:52px}
 .planes b{display:block;font-size:14px}.planes span{font-size:11px;color:var(--dim)}
 .planes button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
-#planeInfo{font-size:12.5px;color:var(--dim);margin:8px 0 4px}
+#planeInfo,#missionInfo{font-size:12.5px;color:var(--dim);margin:8px 0 4px}
+#modeRow button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
+#missionList{margin-top:8px}#missionList button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
+#missionList button:disabled{opacity:.38;cursor:default}
 .stat{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:8px;font-size:11px;color:var(--dim)}
 .stat i{height:4px;background:#1b2835}.stat b{display:block;height:100%;background:var(--ok)}
 .go{display:block;width:100%;min-height:48px;margin-top:10px;font-weight:700;letter-spacing:.16em;background:var(--accent);border-color:var(--accent);color:#171003}
@@ -52,15 +55,30 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 <section id="menu" class="screen" hidden>
   <div class="panel">
     <h1>MODERN<em>AIR COMBAT</em></h1>
-    <p class="tag">FREE FLIGHT · ISLAND AIR BASE</p>
+    <p class="tag">COMBATE AÉREO · BASE DA ILHA</p>
     <div class="planes">
       <button data-plane="kestrel"><b>AV-16 Kestrel</b><span>Single-engine</span></button>
       <button data-plane="vanta"><b>AV-31 Vanta</b><span>Twin-engine</span></button>
     </div>
     <p id="planeInfo"></p>
     <div id="planeStats"></div>
-    <button class="go" id="btnPlay">PLAY · RUNWAY START</button>
-    <div class="row"><button id="btnAir">Air start</button><button id="btnSettings">Settings</button><button id="btnControls">Controls</button></div>
+    <div class="row" id="modeRow">
+      <button id="btnModeFree" aria-pressed="true">VOO LIVRE</button>
+      <button id="btnModeMission" aria-pressed="false">MISSÃO</button>
+    </div>
+    <div id="freeBox">
+      <button class="go" id="btnPlay">DECOLAR · PISTA</button>
+      <div class="row"><button id="btnAir">Começar no ar</button><button id="btnSettings">Ajustes</button><button id="btnControls">Controles</button></div>
+    </div>
+    <div id="missionBox" hidden>
+      <div class="planes" id="missionList"></div>
+      <label class="opt">Dificuldade<select id="selDifficulty">
+        <option value="easy">Fácil</option><option value="normal" selected>Normal</option><option value="hard">Difícil</option>
+      </select></label>
+      <p id="missionInfo"></p>
+      <button class="go" id="btnMission">INICIAR MISSÃO</button>
+      <div class="row"><button id="btnSettings2">Ajustes</button><button id="btnControls2">Controles</button></div>
+    </div>
   </div>
 </section>
 
@@ -104,8 +122,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;bord
       <tr><td>G · C</td><td>Landing gear · camera</td></tr>
       <tr><td>Space</td><td>Pause</td></tr>
       <tr><td>Drag · wheel</td><td>Look around · zoom (R re-centres)</td></tr>
-      <tr><td>F / T</td><td>Primary / secondary combat (stub)</td></tr>
-      <tr><td>Touch</td><td>Left stick: pitch &amp; roll · Throttle strip · BOOST · Right: look + combat / gear / brake</td></tr>
+      <tr><td>F (segurar)</td><td>Canhão</td></tr>
+      <tr><td>T</td><td>Lançar míssil (precisa travar o alvo)</td></tr>
+      <tr><td>Tab / Y</td><td>Trocar alvo</td></tr>
+      <tr><td>Shift no máximo</td><td>Pós-combustor (boost)</td></tr>
+      <tr><td>Touch</td><td>Stick esquerdo · acelerador · BOOST · FIRE canhão (segurar) · SEC míssil · TGT trocar alvo</td></tr>
     </table>
     <p class="how"><b>Take off:</b> throttle to 100% (or BOOST), ease back at ~150 kt, raise gear once climbing.<br><b>Land:</b> gear down below 300 kt, fly 150–170 kt, aim for two red / two white PAPI, gentle touchdown, idle + brake.<br><b>Assist:</b> Off = raw physics · Low = gentle stabilisation · High = casual-friendly recovery.<br>Stopping on the runway/apron with idle throttle repairs damage.</p>
     <button class="back go">BACK</button>
@@ -130,6 +151,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;bord
     <p id="crashReason"></p>
     <button id="btnCrashRestart" class="go">FLY AGAIN</button>
     <button id="btnCrashMain">Main menu</button>
+  </div>
+</section>
+
+<section id="result" class="screen" hidden>
+  <div class="panel stack">
+    <h2 id="resultTitle">MISSÃO CUMPRIDA</h2>
+    <p id="resultBody" style="font-size:14px;line-height:1.7"></p>
+    <button id="btnNextMission" class="go">PRÓXIMA MISSÃO</button>
+    <button id="btnRetryMission">Repetir missão</button>
+    <button id="btnResultFree">Voo livre</button>
+    <button id="btnResultMain">Menu principal</button>
   </div>
 </section>
 
@@ -218,11 +250,11 @@ body.touch-controls #topDesktopOps{display:none}
   border:2px solid rgba(255,200,180,.7);color:#fff;box-shadow:0 4px 16px rgba(180,20,10,.45);
 }
 #btnFire.pressed{transform:scale(.93);filter:brightness(1.25);box-shadow:0 2px 10px rgba(180,20,10,.55)}
-#btnSecondary{
+#btnSecondary,#btnTarget{
   width:52px;height:52px;border-radius:50%;font:700 10px system-ui,sans-serif;
   background:rgba(20,40,60,.78);border:1.5px solid rgba(140,180,210,.48);color:#cfe6ff;
 }
-#btnSecondary.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
+#btnSecondary.pressed,#btnTarget.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
 #utilRow{display:flex;gap:8px}
 #utilRow button,#btnBrake{
   min-width:52px;min-height:44px;padding:0 8px;border-radius:10px;font:700 10px system-ui,sans-serif;
@@ -253,7 +285,8 @@ body.touch-controls #topDesktopOps{display:none}
       <button id="btnTouchBrake" type="button">BRK</button>
       <button id="btnRecenter" type="button">CTR</button>
     </div>
-    <button id="btnSecondary" type="button" aria-label="Secondary weapon">SEC</button>
+    <button id="btnTarget" type="button" aria-label="Trocar alvo">TGT</button>
+    <button id="btnSecondary" type="button" aria-label="Lançar míssil">SEC</button>
     <button id="btnFire" type="button" aria-label="Primary weapon">FIRE</button>
     <button id="btnBrake" type="button">WHEEL</button>
   </div>
@@ -281,6 +314,7 @@ body.touch-controls #topDesktopOps{display:none}
 <script src="js/cockpit.js"></script>
 <script src="js/hud.js"></script>
 <script src="js/input.js"></script>
+<script src="js/combat.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
