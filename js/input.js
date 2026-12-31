@@ -12,6 +12,7 @@ class Input{
     this.throttle=0;
     this.brakeHeld=false;
     this.boostHeld=false;
+    this.fireHeld=false;
     this.kb={pitch:0,roll:0,yaw:0};
     this.look={yaw:0,pitch:0,zoom:1,dragging:false};
     this.invert=false;
@@ -24,13 +25,13 @@ class Input{
     const codes={
       KeyC:'camera',KeyG:'gear',Space:'pause',Escape:'pause',
       KeyV:'airbrake',KeyR:'recenter',KeyH:'help',
-      KeyF:'fire',KeyT:'secondary',KeyB:'brake'
+      KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target'
     };
     addEventListener('keydown',e=>{
       if(e.target.closest&&e.target.closest('input,select,button'))return;
       this.keys[e.code]=true;
       if(codes[e.code]&&!e.repeat){e.preventDefault();this.on(codes[e.code]);}
-      else if(/^(Arrow|Key[WASDQEZXBF]|Shift|Control)/.test(e.code))e.preventDefault();
+      else if(/^(Arrow|Key[WASDQEZXBFYT]|Shift|Control|Tab)/.test(e.code))e.preventDefault();
     });
     addEventListener('keyup',e=>{
       this.keys[e.code]=false;
@@ -127,8 +128,9 @@ class Input{
         setTimeout(()=>el.classList.remove('pressed'),130);
       });
     };
-    tap(dom.fire,'fire');
+    holdBtn(dom.fire,()=>{this.fireHeld=true;},()=>{this.fireHeld=false;});
     tap(dom.secondary,'secondary');
+    tap(dom.targetBtn,'target');
     tap(dom.gearBtn,'gear');
     tap(dom.airbrakeBtn,'airbrake');
     tap(dom.camBtn,'camera');
@@ -185,11 +187,13 @@ class Input{
     this.rudder=0;
     this.brakeHeld=false;
     this.boostHeld=false;
+    this.fireHeld=false;
     this.kb={pitch:0,roll:0,yaw:0};
     if(this.dom.knob)this.dom.knob.style.transform='';
     if(this.dom.rudderKnob)this.dom.rudderKnob.style.left='50%';
     if(this.dom.brake)this.dom.brake.classList.remove('on','pressed');
     if(this.dom.boost)this.dom.boost.classList.remove('on','pressed');
+    if(this.dom.fire)this.dom.fire.classList.remove('on','pressed');
   }
 
   /**
@@ -217,8 +221,9 @@ class Input{
     const pitch=clamp(this._curve(this.stick[1])+this.kb.pitch,-1,1)*inv;
     const roll=clamp(this._curve(this.stick[0])+this.kb.roll,-1,1);
     const yaw=clamp(this.rudder+this.kb.yaw,-1,1);
-    const boost=this.boostHeld||down('KeyF');
+    const boost=this.boostHeld||(down('ShiftLeft','ShiftRight')&&this.throttle>0.98);
+    const fire=this.fireHeld||down('KeyF');
 
-    return{pitch,roll,yaw,throttle:this.throttle,brake:this.brakeHeld,boost};
+    return{pitch,roll,yaw,throttle:this.throttle,brake:this.brakeHeld,boost,fire};
   }
 }
