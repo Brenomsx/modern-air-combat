@@ -19,7 +19,7 @@ class Hud{
   }
   clear(){this.g.clearRect(0,0,this.w,this.h);}
 
-  draw(f,view,warnings,world){
+  draw(f,view,warnings,world,combat){
     const g=this.g,w=this.w,h=this.h;
     this.clear();
     const e=Q.toEuler(f.q);
@@ -90,6 +90,9 @@ class Hud{
     text(`THR ${thr}%${ab}${gStr}`,cx,secY-14*u,11,'center',C.soft,500);
     text(`ASSIST ${al.toUpperCase()}`,cx,secY,10,'center',C.dim,500);
 
+    // ─── Combat overlay (Cycle 3-3): targets, radar, weapons ───
+    if(combat)this._drawCombat(g,f,view,combat,u,C,cx,cy,w,h,text,line);
+
     // ─── Critical warnings (contextual, top-centre) ───
     this._drawWarnings(g,f,warnings,u,C,cx,view.cockpit?h*0.20:h*0.175,text);
 
@@ -105,6 +108,108 @@ class Hud{
     }
 
     g.shadowBlur=0;
+  }
+
+  _drawCombat(g,f,view,combat,u,C,cx,cy,w,h,text,line){
+    const focal=(h/2)/Math.tan(view.fov/2);
+    const inv=Q.conj(view.q);
+    const project=pos=>{
+      const rel=V.sub(pos,view.pos),c=Q.rot(inv,rel);
+      if(c[2]>-4)return null;
+      return [cx+c[0]/-c[2]*focal,cy-c[1]/-c[2]*focal,V.len(rel)];
+    };
+    // Enemy markers: box + distance; selected/locked highlighted.
+    for(const e of combat.aliveEnemies()){
+      const p=project(e.flight.pos);
+      const dist=V.len(V.sub(e.flight.pos,f.pos));
+      const selected=combat.selected===e;
+      const locked=selected&&combat.lockState==='locked';
+      if(!p||p[0]<24||p[0]>w-24||p[1]<24||p[1]>h-24){
+        // Off-screen direction arrow clamped to the screen edge.
+        const rel=Q.rot(inv,V.sub(e.flight.pos,view.pos));
+        const ang=Math.atan2(rel[0],-rel[2]);
+        const ex=clamp(cx+Math.sin(ang)*Math.min(w,h)*0.42,26,w-26);
+        const ey=clamp(cy-Math.cos(ang)*Math.min(w,h)*0.34,26,h-26);
+        g.strokeStyle=selected?C.caut:C.warn;
+        line(ex-6*u,ey,ex+6*u,ey,1.6);line(ex,ey-6*u,ex,ey+6*u,1.6);
+        continue;
+      }
+      const size=clamp(9000/Math.max(dist,60),9,42)*u;
+      g.strokeStyle=locked?'#ff5040':selected?C.caut:C.warn;
+      const x=p[0],y=p[1],s2=size/2;
+      // corner brackets
+      for(const [sx,sy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){
+        line(x+sx*s2,y+sy*s2,x+sx*s2-sx*size*0.32,y+sy*s2,1.7);
+        line(x+sx*s2,y+sy*s2,x+sx*s2,y+sy*s2-sy*size*0.32,1.7);
+      }
+      if(selected){
+        text(`${(dist/1000).toFixed(1)} km`,x,y+s2+11*u,10,'center',locked?'#ff5040':C.caut,600);
+        // Lock progress arc / locked diamond.
+        if(combat.lockState==='acquiring'){
+          g.strokeStyle=C.caut;g.lineWidth=2*u;g.beginPath();
+          g.arc(x,y,s2+7*u,-Math.PI/2,-Math.PI/2+combat.lockProgress*Math.PI*2);g.stroke();
+          text('TRAVANDO',x,y-s2-12*u,10,'center',C.caut,700);
+        }else if(locked){
+          g.strokeStyle='#ff5040';
+          line(x,y-s2-14*u,x+8*u,y-s2-6*u,1.8);line(x+8*u,y-s2-6*u,x,y-s2+2*u,1.8);
+          line(x,y-s2+2*u,x-8*u,y-s2-6*u,1.8);line(x-8*u,y-s2-6*u,x,y-s2-14*u,1.8);
+          text('TRAVADO',x,y-s2-22*u,10,'center','#ff5040',700);
+        }
+        // Cannon lead reticle.
+        if(dist<2600){
+          const lead=leadPoint(f.pos,f.vel,e.flight.pos,e.flight.vel,880);
+          const lp=project(lead);
+          if(lp){g.strokeStyle=C.prim;g.beginPath();g.arc(lp[0],lp[1],7*u,0,Math.PI*2);g.stroke();
+            line(lp[0]-11*u,lp[1],lp[0]-4*u,lp[1],1.4);line(lp[0]+4*u,lp[1],lp[0]+11*u,lp[1],1.4);}
+        }
+      }
+    }
+    // Patrol waypoint marker.
+    if(combat.mission&&combat.mission.type==='patrol'
+       &&combat.waypointIdx<combat.waypoints.length){
+      const wp=combat.waypoints[combat.waypointIdx],p=project(wp);
+      const d=V.len(V.sub(wp,f.pos));
+      if(p){g.strokeStyle=C.info;g.beginPath();g.arc(p[0],p[1],16*u,0,Math.PI*2);g.stroke();
+        text(`PONTO ${combat.waypointIdx+1} · ${(d/1000).toFixed(1)} km`,p[0],p[1]+26*u,10,'center',C.info,600);}
+    }
+    // Radar scope (heading-up), top-right clear of the touch cluster.
+    const range=12000,rr=Math.min(62*u,h*0.11),rx=rr+16*u,ry=rr+96*u;
+    g.fillStyle='rgba(4,14,10,.55)';g.strokeStyle=C.dim;g.lineWidth=1.2*u;
+    g.beginPath();g.arc(rx,ry,rr,0,Math.PI*2);g.fill();g.stroke();
+    g.beginPath();g.arc(rx,ry,rr*0.55,0,Math.PI*2);g.stroke();
+    line(rx-rr,ry,rx+rr,ry,0.8);line(rx,ry-rr,rx,ry+rr,0.8);
+    text('RADAR',rx,ry-rr-9*u,9,'center',C.dim,600);
+    // own ship triangle
+    g.fillStyle=C.prim;g.beginPath();
+    g.moveTo(rx,ry-6*u);g.lineTo(rx-4*u,ry+5*u);g.lineTo(rx+4*u,ry+5*u);g.closePath();g.fill();
+    for(const c of combat.radarContacts(f,range)){
+      const x=rx+c.x*rr,y=ry+c.y*rr;
+      g.fillStyle=c.locked?'#ff5040':c.selected?C.caut:C.warn;
+      g.beginPath();g.arc(x,y,(c.selected?4:3)*u,0,Math.PI*2);g.fill();
+      if(c.altDiff>180)text('+',x+7*u,y,10,'center',C.soft);
+      else if(c.altDiff<-180)text('−',x+7*u,y,10,'center',C.soft);
+    }
+    if(combat.mission&&combat.mission.type==='patrol'
+       &&combat.waypointIdx<combat.waypoints.length){
+      const wp=combat.waypoints[combat.waypointIdx];
+      const e2=Q.toEuler(f.q),cos=Math.cos(-e2.psi),sin=Math.sin(-e2.psi);
+      const dx=wp[0]-f.pos[0],dz=wp[2]-f.pos[2];
+      const x=rx+clamp((dx*cos-dz*sin)/range,-1,1)*rr;
+      const y=ry+clamp((dx*sin+dz*cos)/range,-1,1)*rr;
+      g.strokeStyle=C.info;g.beginPath();g.arc(x,y,5*u,0,Math.PI*2);g.stroke();
+    }
+    // Weapons + score strip (bottom-centre, above assist readout).
+    const wy=h-Math.max(52,48*u);
+    const heatCol=combat.overheated?C.warn:combat.cannonHeat>0.7?C.caut:C.prim;
+    text(`CANHÃO ${Math.floor(combat.cannonAmmo)}`,cx-92*u,wy,11,'center',heatCol,600);
+    g.fillStyle='rgba(255,255,255,.14)';g.fillRect(cx-128*u,wy+8*u,72*u,4*u);
+    g.fillStyle=heatCol;g.fillRect(cx-128*u,wy+8*u,72*u*combat.cannonHeat,4*u);
+    const mslCol=combat.lockState==='locked'?'#ff5040':C.prim;
+    text(`MÍSSEIS ${combat.missileAmmo}`,cx+92*u,wy,11,'center',mslCol,600);
+    if(combat.mission)
+      text(`PONTOS ${combat.score}`,cx,wy,11,'center',C.info,700);
+    if(combat.threat>=2)text('⚠ MÍSSIL VINDO',cx,h*0.30,16,'center','#ff5040',800);
+    else if(combat.threat>=1)text('AMEAÇA',cx,h*0.30,13,'center',C.caut,700);
   }
 
   _drawCockpitLadder(g,f,view,e,u,C,cx,cy,h,w,text,line){
