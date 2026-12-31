@@ -45,9 +45,11 @@ function buildAircraft(R,def){
   const paint=def.paint,paint2=def.paint2,dark=[0.07,0.08,0.09],metal=[0.34,0.32,0.30],white=[0.82,0.83,0.82];
   const gloss=[0.35,0],matte=[0.05,0],shiny=[0.9,0];
   const parts=[];
-  // zone: damage zone, pivot/axis/ctrl: animation, cockpit: visible from inside
+  // zone: damage zone, pivot/axis/ctrl: animation, cockpit: visible from inside.
+  // seed: deterministic per-part offset for the local damage pattern (stage
+  // B), distinct for mirrored parts and small enough for mediump hashing.
   const part=(name,opts,build)=>{const mb=new MeshBuilder(opts.pivot);build(mb);
-    parts.push(Object.assign({name,mesh:R.mesh(mb),zone:'body',pivot:[0,0,0]},opts));};
+    parts.push(Object.assign({name,mesh:R.mesh(mb),zone:'body',pivot:[0,0,0],seed:1.7+parts.length*1.31},opts));};
   const panel=base=>(i,j)=>V.mul(base,0.92+0.14*Noise.hash(i*31+1,Math.floor(j/2)*17+2));
   const tw=def.twin;
 
@@ -87,13 +89,16 @@ function buildAircraft(R,def){
     mb.box([0,e[1]-0.42,e[2]-0.55],[0.75,0.2,0.3],dark,matte);
   });
 
-  part('pilot',{},mb=>{const e=def.eye;
+  // The pilot never chars with the fuselage (stage B).
+  part('pilot',{char:false},mb=>{const e=def.eye;
     mb.loft([section(e[2]-0.02,0.06,0.06,e[1],0,10,1),section(e[2]+0.1,0.19,0.19,e[1],0,10,1),section(e[2]+0.3,0.13,0.15,e[1],0,10,1)],()=>white,gloss,true);
     mb.box([0,e[1]-0.08,e[2]+0.0],[0.22,0.13,0.1],dark,shiny);
     mb.box([0,e[1]-0.33,e[2]+0.15],[0.48,0.3,0.28],[0.16,0.2,0.14],matte);
   });
 
-  const nozzle=(x,r)=>part('nozzle'+x,{zone:'engine'},mb=>{
+  // Twin nozzles read their own engine zone so one damaged engine does not
+  // char both exhausts (stage B); the single-engine nozzle keeps 'engine'.
+  const nozzle=(x,r)=>part('nozzle'+x,{zone:tw?(x<0?'engineL':'engineR'):'engine'},mb=>{
     const z=tw?7.45:6.15,y=tw?0.0:0.1;
     for(let i=0;i<14;i++){const a=i/14*6.2831853,b=(i+0.92)/14*6.2831853;
       const P=(ang,rad,zz)=>[x+Math.cos(ang)*rad,y+Math.sin(ang)*rad,zz];
@@ -185,7 +190,7 @@ function buildAircraft(R,def){
   const frame=new MeshBuilder();
   for(const i of [1,3]){const g=glass[i];
     frame.loft([section(e[2]+g[0]-0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1),section(e[2]+g[0]+0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1)],()=>paint2,gloss,false);}
-  parts.push({name:'frame',mesh:R.mesh(frame),zone:'body',pivot:[0,0,0]});
+  parts.push({name:'frame',mesh:R.mesh(frame),zone:'body',pivot:[0,0,0],seed:1.7+parts.length*1.31});
   return {parts,canopy:R.mesh(cm),def,
     nozzles:tw?[[-0.72,0,8.45],[0.72,0,8.45]]:[[0,0.1,7.15]],
     tips:tw?[[-6.9,0.08,4],[6.9,0.08,4]]:[[-5,0.02,3],[5,0.02,3]]};
