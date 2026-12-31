@@ -17,7 +17,7 @@ class Input{
     this.look={yaw:0,pitch:0,zoom:1,dragging:false};
     this.invert=false;
     this.sensitivity=1;
-    this.deadzone=0.07;   // slightly larger, cleaner centre
+    this.deadzone=0.045;  // combat feel: smaller deadzone, earlier bite
     this.on=()=>{};
     this.dom=dom;
     this._active={};
@@ -202,19 +202,20 @@ class Input{
    */
   _curve(v){
     const a=Math.abs(v);
-    // Blend linear + cubic for fine control near zero and strong edge authority
-    const shaped=a*0.35+Math.pow(a,2.1)*0.65;
+    // Combat-feel curve: much stronger mid-stick (0.5 -> ~0.44, was 0.33)
+    // while the centre stays fine enough for aim corrections.
+    const shaped=a*0.55+Math.pow(a,1.6)*0.45;
     return Math.sign(v)*shaped*this.sensitivity;
   }
 
   read(dt){
     const k=this.keys,down=(...c)=>c.some(n=>k[n]);
-    const axis=(cur,target)=>cur+clamp(target-cur,-dt*(target?3.4:5.8),dt*(target?3.4:5.8));
+    const axis=(cur,target)=>cur+clamp(target-cur,-dt*(target?6.5:10),dt*(target?6.5:10));
     this.kb.pitch=axis(this.kb.pitch,(down('KeyS','ArrowDown')?1:0)-(down('KeyW','ArrowUp')?1:0));
     this.kb.roll=axis(this.kb.roll,(down('KeyD','ArrowRight')?1:0)-(down('KeyA','ArrowLeft')?1:0));
     this.kb.yaw=axis(this.kb.yaw,(down('KeyE')?1:0)-(down('KeyQ')?1:0));
-    if(down('ShiftLeft','ShiftRight','KeyX'))this.setThrottle(this.throttle+dt*0.55);
-    if(down('ControlLeft','ControlRight','KeyZ'))this.setThrottle(this.throttle-dt*0.55);
+    if(down('ShiftLeft','ShiftRight','KeyX'))this.setThrottle(this.throttle+dt*0.85);
+    if(down('ControlLeft','ControlRight','KeyZ'))this.setThrottle(this.throttle-dt*0.85);
     if(down('KeyB'))this.brakeHeld=true;
 
     const inv=this.invert?-1:1;
