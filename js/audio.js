@@ -43,15 +43,16 @@ class Sound{
     if(!active||!f)return;
     const rpm=f.health.engine<=0.05?0:f.spool,e=this.engineVol,inside=cockpit?0.55:1;
     const ab=Math.max(0,rpm-0.85)/0.15+(f.boosting?0.35:0);
+    // Acceleration whoosh: spool rising fast = throttle punch you can hear.
+    // Declared before first use (roar gain below) — TDZ otherwise.
+    const spoolRate=clamp((rpm-(this._prevRpm==null?rpm:this._prevRpm))*8,-1,1);
+    this._prevRpm=rpm;
     this.set(this.rumble.g.gain,(0.12+rpm*0.34+ab*0.28)*e*inside);this.set(this.rumble.f.frequency,160+rpm*520+(f.boosting?80:0));
     this.set(this.roar.g.gain,(rpm*rpm*0.14+ab*0.4+Math.max(0,spoolRate)*0.12)*e*inside);
     this.set(this.turbine.o.frequency,55+rpm*150+(f.boosting?40:0));this.set(this.turbine.g.gain,(0.025+rpm*0.03)*e);
     this.set(this.whine.o.frequency,700+rpm*2300*(f.health.engine<0.6?0.93+Math.random()*0.14:1));
     this.set(this.whine.g.gain,0.012*e*(cockpit?0.7:1));
     const w=clamp(f.ias/300,0,1.45);
-    // Acceleration whoosh: spool rising fast = throttle punch you can hear.
-    const spoolRate=clamp((rpm-(this._prevRpm==null?rpm:this._prevRpm))*8,-1,1);
-    this._prevRpm=rpm;
     const dmg=damageAudioState(f);
     this.set(this.wind.g.gain,(w*w*0.38+(f.stalled?0.25:0)+f.gear*w*0.2+(f.airbrake?0.12:0)
       +dmg.flutter*0.22+dmg.windBuffet*0.18)*e*(cockpit?1:0.7));
