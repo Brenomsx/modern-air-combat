@@ -44,11 +44,14 @@ class Sound{
     const rpm=f.health.engine<=0.05?0:f.spool,e=this.engineVol,inside=cockpit?0.55:1;
     const ab=Math.max(0,rpm-0.85)/0.15+(f.boosting?0.35:0);
     this.set(this.rumble.g.gain,(0.12+rpm*0.34+ab*0.28)*e*inside);this.set(this.rumble.f.frequency,160+rpm*520+(f.boosting?80:0));
-    this.set(this.roar.g.gain,(rpm*rpm*0.12+ab*0.32)*e*inside);
+    this.set(this.roar.g.gain,(rpm*rpm*0.14+ab*0.4+Math.max(0,spoolRate)*0.12)*e*inside);
     this.set(this.turbine.o.frequency,55+rpm*150+(f.boosting?40:0));this.set(this.turbine.g.gain,(0.025+rpm*0.03)*e);
     this.set(this.whine.o.frequency,700+rpm*2300*(f.health.engine<0.6?0.93+Math.random()*0.14:1));
     this.set(this.whine.g.gain,0.012*e*(cockpit?0.7:1));
-    const w=clamp(f.ias/320,0,1.35);
+    const w=clamp(f.ias/300,0,1.45);
+    // Acceleration whoosh: spool rising fast = throttle punch you can hear.
+    const spoolRate=clamp((rpm-(this._prevRpm==null?rpm:this._prevRpm))*8,-1,1);
+    this._prevRpm=rpm;
     const dmg=damageAudioState(f);
     this.set(this.wind.g.gain,(w*w*0.38+(f.stalled?0.25:0)+f.gear*w*0.2+(f.airbrake?0.12:0)
       +dmg.flutter*0.22+dmg.windBuffet*0.18)*e*(cockpit?1:0.7));
@@ -113,10 +116,10 @@ class Sound{
     if(t-(this._cannonAt||0)<0.07)return;this._cannonAt=t;
     const c=this.ctx,s=c.createBufferSource();s.buffer=this.noiseBuf;
     const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=0.8;
-    f.frequency.value=enemy?520:760;
-    const g=c.createGain();g.gain.setValueAtTime((enemy?0.16:0.34)*(vol==null?1:vol)*this.master,t);
-    g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
-    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.1);
+    f.frequency.value=enemy?480:620;
+    const g=c.createGain();g.gain.setValueAtTime((enemy?0.18:0.46)*(vol==null?1:vol)*this.master,t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.13);
   }
   /** Missile launch whoosh. */
   missile(){
@@ -141,7 +144,7 @@ class Sound{
   lockTone(acquired){this.beep(acquired?1560:1040,acquired?0.16:0.07,0.55,'sine');}
   hitMarker(){if(!this.ctx)return;const t=this.ctx.currentTime;
     if(t-(this._hitAt||0)<0.09)return;this._hitAt=t;
-    this.beep(2100,0.045,0.4,'square');}
+    this.beep(2150,0.05,0.55,'square');}
   objective(){this.beep(880,0.12,0.6,'triangle');
     setTimeout(()=>this.beep(1318,0.18,0.6,'triangle'),130);}
   // one warning at a time, highest priority first
