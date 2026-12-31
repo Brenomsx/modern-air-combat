@@ -10,7 +10,7 @@ const AIRCRAFT={
     name:'AV-16 KESTREL',role:'Single-engine multirole',blurb:'Light, agile, quick to roll. Forgiving on the runway.',
     mass:11800,wingArea:28,thrustDry:76000,thrustAB:127000,
     cl0:0.08,clAlpha:4.0,alphaStall:26*DEG,alphaLimit:22*DEG,cd0:0.022,inducedK:0.12,
-    maxG:9,minG:-3,rollRate:3.6,pitchRate:1.0,yawRate:0.45,rollTau:0.22,pitchTau:0.28,
+    maxG:9.5,minG:-3.5,rollRate:4.6,pitchRate:1.3,yawRate:0.62,rollTau:0.15,pitchTau:0.19,
     // Relative inertia factors (1.0 = baseline fighter). Lower = snappier.
     Iroll:0.78,Ipitch:0.85,Iyaw:0.90,
     gearHeight:2.05,twin:false,engines:1,engineOffset:0,eye:[0,1.18,-3.7],
@@ -21,7 +21,7 @@ const AIRCRAFT={
     name:'AV-31 VANTA',role:'Twin-engine air superiority',blurb:'Heavier and more powerful, with twin canted tails and a calmer feel.',
     mass:18500,wingArea:52,thrustDry:140000,thrustAB:222000,
     cl0:0.08,clAlpha:3.8,alphaStall:30*DEG,alphaLimit:26*DEG,cd0:0.024,inducedK:0.11,
-    maxG:8,minG:-3,rollRate:2.7,pitchRate:0.95,yawRate:0.4,rollTau:0.3,pitchTau:0.34,
+    maxG:8.5,minG:-3.5,rollRate:3.6,pitchRate:1.2,yawRate:0.55,rollTau:0.2,pitchTau:0.23,
     Iroll:1.35,Ipitch:1.25,Iyaw:1.40,
     gearHeight:2.15,twin:true,engines:2,engineOffset:0.72,eye:[0,1.3,-4.4],
     paint:[0.30,0.33,0.37],paint2:[0.22,0.25,0.29],
