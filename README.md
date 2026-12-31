@@ -28,6 +28,27 @@ Controls: **FIRE** (hold) / `F` cannon · **SEC** / `T` missile ·
 **TGT** / `Tab` switch target · touch **BOOST** or Shift at full throttle
 for afterburner.
 
+### Missions
+
+Pick **MISSÃO** in the menu (briefing, difficulty and results in pt-BR).
+Missions start airborne; free flight keeps runway/air starts. Progress,
+sequential unlocks and per-mission best scores are saved on the device.
+
+| # | Mission | Objective |
+|---|---------|-----------|
+| 1 | Interceptação | Destroy 2 hostiles |
+| 2 | Defesa da Base | 2 waves, destroy 4 hostiles in 6 min |
+| 3 | Patrulha Armada | Fly 3 patrol points and destroy 2 interceptors in 7 min |
+| 4 | Céu Hostil | 3 escalating waves, destroy 6 hostiles |
+
+Scoring: kills × difficulty multiplier, patrol points, time and cannon
+accuracy bonuses. Enemies fly the same flight/damage model as the player:
+a damaged enemy smokes, loses performance, retreats when badly hurt and
+falls burning when destroyed. Difficulties (Fácil/Normal/Difícil) change
+enemy reaction, aim, bursts, evasion and aggression — never player physics.
+Enemy missiles appear only on Difícil; there are no flares yet, hard
+evasion breaks the seeker track.
+
 ### HUD
 
 - Minimalist military aviation aesthetic
@@ -72,8 +93,8 @@ Or open `index.html` directly (some browsers limit `file://` + WebGL).
 | **Yaw bar** | Rudder (optional precision) |
 | **Right half** | Drag to look / orbit camera |
 | **FIRE** | Cannon (hold) |
-| **SEC / TGT** | Launch missile (needs lock) / switch target |
-| **SEC** | Secondary combat (stub) |
+| **SEC** | Launch guided missile (needs target lock) |
+| **TGT** | Switch selected target |
 | **CAM / GEAR / BRK / CTR** | Camera, gear, speed brake, recenter look |
 | **WHEEL** | Wheel brakes (hold) |
 
@@ -90,7 +111,9 @@ Portrait mode works but landscape is recommended.
 | V | Speed brake |
 | G | Gear |
 | C | Camera cycle |
-| F / T | Primary / secondary combat stubs |
+| F (hold) | Cannon |
+| T | Launch missile (needs lock) |
+| Tab | Switch target |
 | R | Recenter look |
 | Space / Esc | Pause |
 
@@ -114,17 +137,25 @@ modern_air_combat/
     ├── assist.js       ← Cycle 3 refinement
     ├── audio.js
     ├── cockpit.js
-    ├── hud.js          ← Cycle 3 professional redesign
+    ├── hud.js          ← Cycle 3 professional redesign + combat HUD/radar
     ├── input.js        ← Cycle 3 stick curve / deadzone
+    ├── combat.js       ← Cycle 3-3 weapons, lock, enemy AI, missions
     └── main.js
 ```
 
 ## Known limitations
 
-- **No real weapons / AI targets yet** — FIRE/SEC are wired stubs with feedback only.
-- **No device GPU testing in CI** — syntax checks pass; frame pacing on physical Android must be verified by the player.
+- **No device GPU testing in CI** — syntax and headless behaviour tests pass;
+  frame pacing, visuals and audio on a physical Android (Galaxy S20 FE /
+  Snapdragon 865 reference) must be verified by the player (`?perf=1` overlay).
+- Enemies use the player airframes with a red tint (no dedicated models yet).
+- Enemy missiles only on Difícil; no countermeasures (flares) — hard
+  evasion breaks the seeker track.
+- Missions start airborne; take-off/landing remain in free flight.
+- Balance (AI accuracy, weapon damage, mission timers) is an initial pass
+  and needs tuning by playing on device.
 - Structure collision is volume-based (AABB/cylinders), not mesh-perfect.
-- Combat module intentionally deferred.
+- Older UI text is still in English; mission/combat text is in pt-BR.
 
 ## Performance tips
 
@@ -133,5 +164,10 @@ Use **Medium** on mid-range phones. Adaptive scaler will drop resolution and tre
 ## Cycle history
 
 - **Cycle 1** — Fixed-step physics, inertia, dual engines, damage, collisions, adaptive quality, cockpit MFDs, conformal HUD, synthetic audio.
-- **Cycle 2** — Arcade mobile layout, FlightAssist (Off/Low/High), chase camera banking, boost, combat stubs.
+- **Cycle 2** — Arcade mobile layout, FlightAssist (Off/Low/High), chase camera banking, boost, combat buttons (stubs at the time, real since Cycle 3-3).
 - **Cycle 3** — Professional HUD redesign, assist refinement, stick consistency, interface polish.
+- **Cycle 3-2** — Zonal damage foundation, performance measurement/particle
+  budget (Stage A), surface-local damage marks (Stage B) and the integrated
+  structural/fire/physics/audio damage update.
+- **Cycle 3-3** — Complete Air Combat: weapons, target lock, enemy AI,
+  missions, radar/HUD and scoring (this version).
