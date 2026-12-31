@@ -1,4 +1,4 @@
-# Modern Air Combat — Cycle 3
+# Modern Air Combat — Cycle 3-3
 
 Browser-based 3D free-flight / arcade combat fighter sim (WebGL 1, **zero external dependencies**).
 
@@ -10,9 +10,23 @@ Browser-based 3D free-flight / arcade combat fighter sim (WebGL 1, **zero extern
 
 Aircraft keep mass, inertia, lift/drag, stall, engine damage, and asymmetric thrust. An intelligent **assistance layer** sits between your thumbs and the physics so casual players can fly immediately without erasing aircraft personality.
 
-## Cycle 3 focus
+## Cycle 3-3 — Complete Air Combat
 
-Professional HUD redesign, cleaner interface hierarchy, and refined flight-assist / stick behaviour.
+Full air-combat game loop on top of the Cycle 3-2 zonal damage system:
+
+- **Weapons:** hold-to-fire cannon (ammo + heat), guided missiles that need a
+  real target lock, lead reticle, located zonal damage on every hit.
+- **Enemy AI:** intercept / attack / evade / retreat state machine flying the
+  same flight model and damage system as the player; three difficulties.
+- **Missions:** 4 offline missions (interception, base defence, armed
+  patrol with waypoints, escalating waves), scoring, results and unlock
+  progression saved locally. Free flight remains untouched.
+- **Combat HUD:** radar scope, target markers with lock state, threat
+  warnings, weapon/ammo/heat readouts, objective and score.
+
+Controls: **FIRE** (hold) / `F` cannon · **SEC** / `T` missile ·
+**TGT** / `Tab` switch target · touch **BOOST** or Shift at full throttle
+for afterburner.
 
 ### HUD
 
@@ -57,7 +71,8 @@ Or open `index.html` directly (some browsers limit `file://` + WebGL).
 | **BOOST** | Temporary thrust bump + audio |
 | **Yaw bar** | Rudder (optional precision) |
 | **Right half** | Drag to look / orbit camera |
-| **FIRE** | Primary combat (stub — interface ready) |
+| **FIRE** | Cannon (hold) |
+| **SEC / TGT** | Launch missile (needs lock) / switch target |
 | **SEC** | Secondary combat (stub) |
 | **CAM / GEAR / BRK / CTR** | Camera, gear, speed brake, recenter look |
 | **WHEEL** | Wheel brakes (hold) |
