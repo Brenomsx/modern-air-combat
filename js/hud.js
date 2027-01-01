@@ -29,13 +29,18 @@ class Hud{
   constructor(canvas){
     this.c=canvas;
     this.g=canvas.getContext('2d');
-    this.w=0;this.h=0;
+    this.w=0;this.h=0;this.dpr=1;this.scale=1;
     this.reduceFlash=false; // set externally from settings
+    this._fontCache={};
   }
-  resize(w,h){
-    const d=Math.min(2,window.devicePixelRatio||1);
+  // Skyline: o HUD entra no orçamento de resolução do GL (o shell passa o
+  // teto; piso de legibilidade 1,0). Antes era DPR 2 fixo, fora do
+  // adaptativo — ~1,12 Mpx/frame em 780x360 redesenhados com shadowBlur.
+  resize(w,h,dprCap){
+    const d=clamp(Math.min(window.devicePixelRatio||1,dprCap||1.5),1,1.5);
+    this.dpr=d;
     this.w=w;this.h=h;
-    this.c.width=w*d;this.c.height=h*d;
+    this.c.width=Math.round(w*d);this.c.height=Math.round(h*d);
     this.g.setTransform(d,0,0,d,0,0);
   }
   clear(){this.g.clearRect(0,0,this.w,this.h);}
@@ -46,7 +51,7 @@ class Hud{
     const e=Q.toEuler(f.q);
     const hdg=((e.psi/DEG)+360)%360;
     // UI scale: tight on phones, readable on desktop (unchanged formula)
-    const u=clamp(Math.min(w,h*1.65)/920,0.52,1.2);
+    const u=clamp(Math.min(w,h*1.65)/920,0.52,1.2)*(this.scale||1);
     const now=performance.now();
     const cx=w/2,cy=h/2;
     const kt=f.ias*1.944;
@@ -55,9 +60,14 @@ class Hud{
 
     // Helpers — mono for numbers (tabular), light sans for labels/alerts.
     const text=(t,x,y,s,align='center',col=C.prim,weight=600,mono=true,ls=0)=>{
-      g.font=`${weight} ${Math.max(7,Math.round(s*u))}px ${mono?HUD_MONO:HUD_SANS}`;
+      const px=Math.max(7,Math.round(s*u));
+      const fk=weight+'|'+px+'|'+(mono?1:0);
+      g.font=this._fontCache[fk]||(this._fontCache[fk]=
+        `${weight} ${px}px ${mono?HUD_MONO:HUD_SANS}`);
       g.textAlign=align;g.textBaseline='middle';
       if(ls)g.letterSpacing=(ls*u)+'px';
+      // Sombra por offset (1 cópia escura) em vez de shadowBlur por glifo.
+      g.fillStyle='rgba(0,0,0,.55)';g.fillText(t,x+1,y+1);
       g.fillStyle=col;g.fillText(t,x,y);
       if(ls)g.letterSpacing='0px';
     };
@@ -66,8 +76,7 @@ class Hud{
       g.lineWidth=Math.max(1,lw*u);g.stroke();
     };
 
-    g.shadowColor='rgba(0,0,0,.55)';
-    g.shadowBlur=3; // light shadow only; no heavy per-frame blur
+    g.shadowBlur=0; // Skyline: sem blur por frame; sombra é offset no text()
     g.strokeStyle=C.prim;
     g.fillStyle=C.prim;
 
@@ -221,7 +230,7 @@ class Hud{
     g.globalAlpha=integrity>0.9?0.45:0.95; // barely there while healthy
     g.fillRect(tx,ty,tw*integrity,th);
     g.globalAlpha=1;
-    g.shadowBlur=3;
+    g.shadowBlur=0;
 
     // Power/G only when they mean something: afterburner on, or |G-1| large.
     let ctx='';
@@ -374,7 +383,7 @@ class Hud{
       g.strokeStyle='rgba(255,85,70,.6)';g.lineWidth=1;
       g.beginPath();g.arc(x,y,Math.max(4,(5+pulse*3)*u),0,Math.PI*2);g.stroke();
     }
-    g.shadowBlur=3;
+    g.shadowBlur=0;
 
     this._drawWeapons(g,combat,u,C,w,h);
   }
@@ -426,7 +435,7 @@ class Hud{
       g.fillStyle=C.accent;
       g.fillRect(mslX,fy,mslW*clamp(combat.missileReload/45,0,1),th);
     }
-    g.shadowBlur=3;
+    g.shadowBlur=0;
   }
 
   _drawAlert(g,f,warnings,combat,u,C,cx,ay,text,line,now){

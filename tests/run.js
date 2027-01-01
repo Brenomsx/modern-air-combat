@@ -611,13 +611,14 @@ shared.game.settings.difficulty = 'normal';
 
   // Adaptive particle cap recovers even if scale is already back to 1,
   // and a fresh flight always starts from the full Stage A budget.
-  game.particleCap = 180; game.scale = 1; game.fps = 60; game.slow = 0;
-  game.adapt(1 / 60);
-  eq('particle cap recovers at scale 1', game.particleCap, 500);
-  game.particleCap = 180; c.perfCap = 3;
+  // Skyline: o nível adaptativo persiste entre sorties (memória do
+  // aparelho); no nível 0 o orçamento Stage A é integral.
+  game.adaptState={level:0,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  game.applyAdaptLevel(false);
+  eq('particle cap integral no nível 0', game.particleCap, 500);
   game.startFlight('air');
-  eq('particle cap reset per flight', game.particleCap, 500);
-  eq('combat perf cap reset per flight', c.perfCap, 5);
+  eq('particle cap mantido por nível na sortie', game.particleCap, 500);
+  eq('combat perf cap nível 0', c.perfCap, 5);
 
   // Queued missile must not fire after pause/resume.
   game.missileQueued = true;
@@ -942,6 +943,87 @@ shared.game.settings.difficulty = 'normal';
   check('redesign: briefing detalhes ocultos', /id="briefDetails"[^>]*hidden/.test(bb));
   check('redesign: briefing título é a missão',
     sandbox.document.getElementById('briefingTitle').textContent===missions[missions.length-1].name);
+  game.toMenu();
+}
+
+// ------------------------------------------------- project skyline (núcleo)
+{
+  const {game,sandbox}=shared;
+  const adaptStep=vm.runInContext('adaptStep',sandbox);
+  const envFor=vm.runInContext('envFor',sandbox);
+  const ENV=vm.runInContext('ENV',sandbox);
+  // Adaptativo: pressão sustentada desce um nível, sem oscilar.
+  const st={level:0,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  let changes=0;
+  for(let i=0;i<600;i++)if(adaptStep(st,33,1/30,60))changes++;
+  check('skyline adaptativo desce sob pressão', st.level>=1,'nível '+st.level);
+  check('skyline adaptativo não oscila', changes<=4,'mudanças '+changes);
+  const st2={level:2,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=0;i<1800;i++)adaptStep(st2,8,1/60,60);
+  check('skyline adaptativo recupera com folga longa', st2.level<2,'nível '+st2.level);
+  const st3={level:0,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=0;i<600;i++)adaptStep(st3,16.7,1/60,60);
+  eq('skyline adaptativo estável a 60fps', st3.level,0);
+  // Ambiente/clima
+  for(const k of ['dawn','day','golden','dusk','overcast','storm','night']){
+    const e=envFor(k,{fog:3.8e-5});
+    check('skyline env '+k, !!ENV[k]&&e.fogDen>0&&e.cloudCover>=0&&e.cloudCover<=1);
+  }
+  check('skyline tempestade tem chuva', envFor('storm',{fog:1}).rain===1);
+  check('skyline noite tem estrelas', envFor('night',{fog:1}).starAmt===1);
+  // HUD no orçamento: DPR limitado, sem shadowBlur
+  game.hud.resize(780,360,1.25);
+  check('skyline HUD DPR limitado', game.hud.c.width<=780*1.5&&game.hud.c.width>=780,
+    game.hud.c.width+'x'+game.hud.c.height);
+  const hudSrc=fs.readFileSync(path.join(ROOT,'js/hud.js'),'utf8');
+  check('skyline HUD sem shadowBlur positivo', !/shadowBlur\s*=\s*[1-9]/.test(hudSrc));
+  // Explosão realocada dentro do orçamento
+  game.particles=[];game.particleCap=500;
+  game.explosionFx([0,1500,0],true);
+  check('skyline explosão grande <= 60 partículas', game.particles.length<=60,
+    String(game.particles.length));
+  check('skyline explosão tem kinds', new Set(game.particles.map(p=>p.kind||0)).size>=3);
+  game.particles=[];
+  // Toast com fila: segundo espera, perigo fura
+  game.toastTimer=0;game._toastQ=[];
+  game.toast('primeiro',3);game.toast('segundo',3);
+  eq('skyline toast fila segura o segundo', game._toastQ.length,1);
+  game.toast('perigo',2,2);
+  eq('skyline toast perigo fura a fila',
+    sandbox.document.getElementById('toast').textContent,'perigo');
+  game.toastTimer=0;game._toastQ=[];
+  // Regras congeladas intactas
+  const src=fs.readFileSync(path.join(ROOT,'js/combat.js'),'utf8');
+  check('skyline trava 1.15s presente', /1\.15/.test(src));
+  game.toMenu();
+}
+
+// ------------------------------------------- project skyline (sistemas)
+{
+  const {game,sandbox}=shared;
+  const spatializeAudio=vm.runInContext('spatializeAudio',sandbox);
+  const missionTemplate=vm.runInContext('missionTemplate',sandbox);
+  const parseProfile=vm.runInContext('parseProfile',sandbox);
+  const listener={pos:[0,1000,0],vel:[0,0,-200],q:vm.runInContext('Q.id()',sandbox)};
+  const right=spatializeAudio(listener,{pos:[500,1000,-500]});
+  const left=spatializeAudio(listener,{pos:[-500,1000,-500]});
+  check('skyline áudio pan direita/esquerda', right.pan>0&&left.pan<0,
+    right.pan+'/'+left.pan);
+  const nearS=spatializeAudio(listener,{pos:[0,1000,-100]});
+  const farS=spatializeAudio(listener,{pos:[0,1000,-5000]});
+  check('skyline áudio ganho cai com distância', nearS.gain>farS.gain);
+  check('skyline template rtb válido', missionTemplate('rtb').rtb===true);
+  check('skyline template recon válido', missionTemplate('recon').type==='recon');
+  check('skyline template linha válido', missionTemplate('line').type==='line');
+  const corrupt=parseProfile('{quebrado',vm.runInContext('MISSIONS.map(m=>m.id)',sandbox));
+  check('skyline save corrompido diagnosticado',
+    corrupt.diagnostic&&corrupt.diagnostic.status==='corrompido');
+  // Uniforms novos só no fragmento (regra Adreno)
+  const glSrc=fs.readFileSync(path.join(ROOT,'js/gl.js'),'utf8');
+  for(const u of ['uCloudCover','uCloudTint','uStarAmt','uFlash','uPanel','uCamo','uFlashCol'])
+    check('skyline uniform '+u+' declarado', glSrc.includes('uniform')&&glSrc.includes(u));
+  check('skyline sem CULL_FACE global no beginLit', !/beginLit[\s\S]{0,400}enable\(gl\.CULL_FACE\)/.test(glSrc));
+  check('skyline renderer tem contadores', !!game.R.stats);
   game.toMenu();
 }
 

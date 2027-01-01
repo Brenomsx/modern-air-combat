@@ -266,7 +266,7 @@ td:first-child{color:var(--accent);white-space:nowrap;letter-spacing:.08em;paddi
 #top button{min-width:52px;min-height:44px;padding:0 12px;border-radius:999px;
   background:rgba(5,10,15,.32);border:1px solid rgba(190,220,238,.18);
   font-size:10px;font-weight:600;letter-spacing:.24em;color:var(--dim);
-  backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);transition:color .15s,border-color .15s}
+  transition:color .15s,border-color .15s}
 #top button:active{color:#fff}
 #top button.on{border-color:rgba(143,216,234,.65);color:var(--accent)}
 body.touch-controls #topDesktopOps{display:none}
@@ -359,7 +359,7 @@ body.touch-controls #topDesktopOps{display:none}
 #utilRow button{min-width:48px;min-height:44px;padding:0 10px;border-radius:999px;text-align:center;
   font-size:9.5px;font-weight:700;letter-spacing:.16em;color:var(--dim);
   background:rgba(5,10,15,.28);border:1px solid rgba(190,220,238,.18);
-  backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);transition:color .12s,border-color .12s,transform .08s}
+  transition:color .12s,border-color .12s,transform .08s}
 #utilRow button.on{border-color:rgba(143,216,234,.65);color:var(--accent)}
 #utilRow button.pressed{color:#fff;transform:scale(.95)}
 
@@ -527,7 +527,10 @@ body.touch-controls #topDesktopOps{display:none}
     <div class="optGrid">
       <p class="optSec">Voo e gráficos</p>
       <label class="opt">Qualidade gráfica<select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
-      <label class="opt">Céu<select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option><option value="night">Noite</option></select></label>
+      <label class="opt">Céu e clima<select data-set="time"><option value="dawn">Amanhecer</option><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="dusk">Crepúsculo</option><option value="overcast">Nublado</option><option value="storm">Tempestade</option><option value="night">Noite</option></select></label>
+      <label class="opt">Alvo de FPS (adaptativo)<select data-set="fpsTarget"><option value="60">60 FPS</option><option value="30">30 FPS (economia)</option></select></label>
+      <label class="opt">Escala do HUD<input type="range" min="0.85" max="1.15" step="0.05" data-set="hudScale"></label>
+      <label class="opt">Rolamento da câmera<input type="range" min="0" max="1" step="0.05" data-set="camRoll"></label>
       <label class="opt">Turbulência<select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
       <label class="opt">Assistência de voo<select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
       <label class="opt">Sensibilidade do manche<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>

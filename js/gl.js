@@ -45,6 +45,7 @@ vec3 applyFog(vec3 c,vec3 rel){
 const FS_LIT=COMMON+`
 varying vec3 vN;varying vec3 vC;varying vec2 vM;varying vec3 vRel;varying vec3 vLocal;
 uniform float uChar;uniform float uCharSeed;uniform float uAlpha;uniform vec3 uTint;uniform float uDetail;uniform float uFog;uniform float uFlat;
+uniform float uPanel;uniform float uCamo;uniform vec3 uCamoCol;uniform vec3 uFlashPos;uniform vec3 uFlashCol;
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -56,7 +57,26 @@ void main(){
     vec2 wp=mod(vRel.xz+uCam.xz+vec2(1937.0),4096.0);
     float d=length(vRel);
     float k=clamp(1.0-d/2500.0,0.0,1.0);
-    base*=1.0+(vnoise(wp*0.25)-0.5)*0.28*k+(vnoise(wp*0.031)-0.5)*0.24;
+    float strata=sin((uCam.y+vRel.y)*0.045+vnoise(wp*0.031)*3.0)*0.5+0.5;
+    base*=1.0+(vnoise(wp*0.25)-0.5)*0.28*k+(strata-0.5)*0.13;
+  }
+  // Skyline materiais: camuflagem real (ruído de limiar 2 tons em espaço
+  // local) e panel lines procedurais com fade por distância. Tint não
+  // tinge emissivo/metal (vM), preservando luzes e assinatura inimiga.
+  if(uCamo>0.001){
+    float cn=vnoise(vec2(vLocal.x*0.55+vLocal.z*0.35,vLocal.y*0.8-vLocal.z*0.5));
+    float cm=smoothstep(0.46,0.54,cn)*uCamo*(1.0-vM.y)*(1.0-vM.x*0.7);
+    base=mix(base,uCamoCol,cm);
+  }
+  if(uPanel>0.5){
+    float pd=length(vRel);
+    float pf=clamp(1.0-pd/260.0,0.0,1.0);
+    if(pf>0.01){
+      vec2 pp=vec2(vLocal.x+vLocal.y,vLocal.z)*2.4;
+      vec2 gg=abs(fract(pp)-0.5);
+      float line=smoothstep(0.46,0.5,max(gg.x,gg.y));
+      base*=1.0-line*0.16*pf;
+    }
   }
   float ndl=max(dot(n,uSun),0.0);
   vec3 amb=mix(uGroundCol,uSkyCol,n.y*0.5+0.5);
@@ -65,7 +85,12 @@ void main(){
   vec3 h=normalize(uSun+v);
   c+=uSunCol*pow(max(dot(n,h),0.0),40.0)*vM.x;
   c+=uSkyCol*pow(1.0-max(dot(n,v),0.0),4.0)*vM.x*0.6;
-  c=mix(c,vC*uTint,vM.y);
+  c=mix(c,vC,vM.y);
+  // Flash pontual único de explosão (~0,25 s, gate por uniform zerado).
+  if(dot(uFlashCol,uFlashCol)>0.001){
+    vec3 fd=uFlashPos-vRel;float fdist=length(fd);
+    c+=base*uFlashCol*max(dot(n,fd/max(fdist,0.001)),0.0)*clamp(1.0-fdist/900.0,0.0,1.0);
+  }
   // Cycle 3-2 stage B: localised damage in part-local space (never camera
   // space, so marks cannot slide). uChar is 0 while health > 0.8 and caps
   // at 0.85; a moving threshold over local noise makes coverage grow with
@@ -94,6 +119,7 @@ const VS_SKY=`attribute vec2 aPos;uniform vec3 uR;uniform vec3 uU;uniform vec3 u
 varying vec3 vDir;void main(){vDir=uF+uR*aPos.x*uTan.x+uU*aPos.y*uTan.y;gl_Position=vec4(aPos,0.9999,1.0);}`;
 const FS_SKY=COMMON+`
 varying vec3 vDir;uniform vec3 uZenith;uniform float uTime;
+uniform float uCloudCover;uniform vec3 uCloudTint;uniform float uStarAmt;uniform float uFlash;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -102,14 +128,39 @@ void main(){
   float up=max(d.y,0.0);
   float high=clamp(uCam.y/12000.0,0.0,1.0);
   vec3 zen=uZenith*(1.0-0.45*high);
-  vec3 c=mix(uFogCol,zen,pow(up,0.55-0.2*high));
+  // Skyline: céu em 3 paradas (horizonte / banda média / zênite) com halo
+  // de umidade no horizonte — profundidade sem nenhum draw novo.
+  vec3 mid=mix(uFogCol,zen,0.55);
+  vec3 c=mix(uFogCol,mid,smoothstep(0.0,0.18,up));
+  c=mix(c,zen,pow(smoothstep(0.1,0.85,up),0.8-0.25*high));
+  c+=uFogCol*pow(1.0-up,6.0)*0.18;
   float s=max(dot(d,uSun),0.0);
-  c+=uSunCol*(pow(s,900.0)*3.0+pow(s,60.0)*0.25+pow(s,6.0)*0.12);
-  if(d.y>0.015){
-    vec2 p=d.xz/(d.y+0.08)*2.2+uCam.xz*0.00006+vec2(uTime*0.002,0.0);
-    float n=vnoise(p*vec2(1.0,3.0))*0.55+vnoise(p*vec2(2.7,7.0))*0.3+vnoise(p*9.0)*0.15;
-    c=mix(c,vec3(1.0,0.98,0.96),smoothstep(0.52,0.85,n)*0.45*smoothstep(0.015,0.2,d.y));
+  float cover=clamp(uCloudCover,0.0,1.0);
+  // Disco solar de borda suave; cobertura fecha o céu e esconde o disco.
+  c+=uSunCol*(smoothstep(0.9993,0.99975,s)*2.6*(1.0-cover)
+    +pow(s,60.0)*0.25*(1.0-cover*0.8)+pow(s,6.0)*0.12);
+  // Lua oposta ao sol + estrelas com fade (só preset noturno/crepúsculo).
+  if(uStarAmt>0.01){
+    float moon=smoothstep(0.99955,0.99985,max(dot(d,-uSun),0.0));
+    c+=vec3(0.85,0.9,1.0)*moon*0.9*uStarAmt;
+    vec2 sp=d.xz/(abs(d.y)+0.35)*60.0;
+    float star=step(0.997,hash(floor(sp)))*uStarAmt*smoothstep(0.05,0.4,up)*(1.0-cover);
+    c+=vec3(star);
   }
+  if(d.y>0.015){
+    // Cirrus em duas camadas com parallax; cor derivada do ambiente
+    // (uCloudTint) — mata o branco fixo à noite e no golden hour.
+    vec2 p1=d.xz/(d.y+0.08)*2.2+uCam.xz*0.00006+vec2(uTime*0.002,0.0);
+    float n1=vnoise(p1*vec2(1.0,3.0))*0.6+vnoise(p1*vec2(2.7,7.0))*0.4;
+    float a1=smoothstep(0.62-cover*0.35,0.92,n1)*(0.25+cover*0.55);
+    vec2 p2=d.xz/(d.y+0.22)*1.1+uCam.xz*0.00003+vec2(uTime*0.001,0.37);
+    float n2=vnoise(p2*vec2(0.7,2.0));
+    float a2=smoothstep(0.55-cover*0.3,0.95,n2)*(0.15+cover*0.5);
+    float horizonFade=smoothstep(0.015,0.2,d.y);
+    c=mix(c,uCloudTint*1.02,clamp(a1,0.0,1.0)*horizonFade);
+    c=mix(c,uCloudTint*0.92,clamp(a2,0.0,1.0)*horizonFade);
+  }
+  c+=vec3(0.75,0.82,1.0)*uFlash*(0.35+0.65*cover);
   gl_FragColor=vec4(c,1.0);
 }`;
 const VS_SEA=`attribute vec3 aPos;uniform mat4 uVP;uniform mat4 uModel;varying vec3 vRel;
@@ -137,11 +188,13 @@ const VS_BILL=`attribute vec3 aPos;attribute vec2 aUV;attribute vec4 aCol;unifor
 varying vec2 vUV;varying vec4 vCol;varying vec3 vRel;
 void main(){vUV=aUV;vCol=aCol;vRel=aPos;gl_Position=uVP*vec4(aPos,1.0);}`;
 const FS_BILL=COMMON+`
-varying vec2 vUV;varying vec4 vCol;varying vec3 vRel;uniform sampler2D uTex;uniform float uFog;
+varying vec2 vUV;varying vec4 vCol;varying vec3 vRel;uniform sampler2D uTex;uniform float uFog;uniform float uBillShade;
 void main(){
   float a=texture2D(uTex,vUV).a*vCol.a;
   if(a<0.004)discard;
-  vec3 c=vCol.rgb;
+  // Pseudo-volumetria barata: base escura, topo claro (gradiente vertical
+  // do bill) — só para nuvens (uBillShade), partículas ficam intactas.
+  vec3 c=vCol.rgb*(1.0-uBillShade*0.45+uBillShade*vUV.y*0.75);
   if(uFog>0.5)c=applyFog(c,vRel*0.7);
   gl_FragColor=vec4(c,a);
 }`;
@@ -212,6 +265,11 @@ class Renderer{
       ring.push(0,0,0,Math.cos(a)*s,0,Math.sin(a)*s,Math.cos(b)*s,0,Math.sin(b)*s);}
     this.seaBuf=this.buffer(new Float32Array(ring));this.seaCount=ring.length/3;
     this.billData=new Float32Array(9*6*2600);this.billBuf=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.billBuf);
+    gl.bufferData(gl.ARRAY_BUFFER,this.billData.byteLength,gl.DYNAMIC_DRAW);
+    // Skyline contadores de medição (overlay ?perf=1 e benchmark A/B).
+    this.stats={draws:0,tris:0,bills:0,frameDraws:0,frameTris:0,frameBills:0,
+      _d:0,_t:0,_b:0};
     this.puff=this.makePuff();
   }
   program(name,vs,fs){
@@ -241,19 +299,45 @@ class Renderer{
     const set=(n,v)=>{if(u[n])gl.uniform3fv(u[n],v);};
     set('uSun',e.sun);set('uSunCol',e.sunCol);set('uSkyCol',e.sky);set('uFogCol',e.fog);set('uGroundCol',e.ground);
     set('uZenith',e.zenith);set('uCam',cam);
+    set('uCloudTint',e.cloudTint||[1,0.99,0.97]);
     if(u.uFogDen)gl.uniform1f(u.uFogDen,e.fogDen);
+    if(u.uCloudCover)gl.uniform1f(u.uCloudCover,e.cloudCover==null?0.4:e.cloudCover);
+    if(u.uStarAmt)gl.uniform1f(u.uStarAmt,e.starAmt||0);
+    if(u.uFlash)gl.uniform1f(u.uFlash,e.flash||0);
+  }
+  _count(tris,bills){
+    const s=this.stats;s.draws++;s.tris+=tris;s.bills+=bills||0;
+    s._d++;s._t+=tris;s._b+=bills||0;
+  }
+  // Fecha os contadores do frame anterior (chamado no drawSky, 1x/frame).
+  _closeFrame(){
+    const s=this.stats;
+    s.frameDraws=s._d;s.frameTris=s._t;s.frameBills=s._b;
+    s._d=0;s._t=0;s._b=0;
   }
   beginLit(e,cam,vp){
     const gl=this.gl,p=this.lit;this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);
     gl.uniform1f(p.u.uChar,0);gl.uniform1f(p.u.uCharSeed,0);if(p.u.uWarpSeed)gl.uniform1f(p.u.uWarpSeed,0);if(p.u.uWarp)gl.uniform1f(p.u.uWarp,0);gl.uniform1f(p.u.uAlpha,1);if(p.u.uTint)gl.uniform3f(p.u.uTint,1,1,1);gl.uniform1f(p.u.uDetail,0);gl.uniform1f(p.u.uFog,1);gl.uniform1f(p.u.uFlat,0);
+    if(p.u.uPanel)gl.uniform1f(p.u.uPanel,0);
+    if(p.u.uCamo)gl.uniform1f(p.u.uCamo,0);
+    if(p.u.uFlashCol)gl.uniform3f(p.u.uFlashCol,0,0,0);
   }
   draw(mesh,model){
     const gl=this.gl,p=this.lit;
     gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buf);
     this.attr(p,'aPos',3,11,0);this.attr(p,'aNrm',3,11,3);this.attr(p,'aCol',3,11,6);this.attr(p,'aMat',2,11,9);
     gl.uniformMatrix4fv(p.u.uModel,false,model);
-    gl.drawArrays(gl.TRIANGLES,0,mesh.count);
+    // CULL_FACE seletivo, nunca global: box/loft têm winding misto
+    // (validado headless: metade dos tris oposta à normal), então só
+    // meshes com winding comprovado (superfície do terreno, CW de cima)
+    // ligam culling, e o estado é restaurado em seguida.
+    if(mesh.cull){
+      gl.enable(gl.CULL_FACE);gl.frontFace(mesh.cull==='cw'?gl.CW:gl.CCW);
+      gl.drawArrays(gl.TRIANGLES,0,mesh.count);
+      gl.disable(gl.CULL_FACE);gl.frontFace(gl.CCW);
+    }else gl.drawArrays(gl.TRIANGLES,0,mesh.count);
+    this._count(mesh.count/3,0);
   }
   drawSky(e,cam,basis,tan,time){
     const gl=this.gl,p=this.sky;this.use(p);this.env(p,e,cam);
@@ -261,6 +345,7 @@ class Renderer{
     gl.uniform2fv(p.u.uTan,tan);if(p.u.uTime)gl.uniform1f(p.u.uTime,time);
     gl.bindBuffer(gl.ARRAY_BUFFER,this.skyBuf);this.attr(p,'aPos',2,2,0);
     gl.depthMask(false);gl.drawArrays(gl.TRIANGLES,0,6);gl.depthMask(true);
+    this._count(2,0);this._closeFrame();
   }
   drawSea(e,cam,vp,time,detail){
     const gl=this.gl,p=this.sea;this.use(p);this.env(p,e,cam);
@@ -268,15 +353,33 @@ class Renderer{
     gl.uniformMatrix4fv(p.u.uModel,false,M4.compose(Q.id(),[0,-cam[1],0]));
     gl.uniform1f(p.u.uTime,time);gl.uniform1f(p.u.uDetail,detail);
     gl.bindBuffer(gl.ARRAY_BUFFER,this.seaBuf);this.attr(p,'aPos',3,3,0);
-    gl.drawArrays(gl.TRIANGLES,0,this.seaCount);
+    gl.drawArrays(gl.TRIANGLES,0,this.seaCount);this._count(this.seaCount/3,0);
   }
   makePuff(){
-    const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');
+    // Atlas 2x2 (Skyline): 0 soft, 1 fumaça irregular, 2 faísca, 3 anel de
+    // onda de choque — mesmo draw, UV por bill via b.kind, com mipmap.
+    const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
     const r=rng(5);
-    for(let i=0;i<26;i++){const a=r()*6.28,d=r()*16,x=32+Math.cos(a)*d,y=32+Math.sin(a)*d,s=6+r()*10;
-      const gr=g.createRadialGradient(x,y,0,x,y,s);gr.addColorStop(0,'rgba(255,255,255,.38)');gr.addColorStop(1,'rgba(255,255,255,0)');
-      g.fillStyle=gr;g.fillRect(0,0,64,64);}
-    return this.texture(c);
+    const puff=(ox,oy,n,spread,alpha)=>{
+      for(let i=0;i<n;i++){const a=r()*6.28,d=r()*spread,x=ox+32+Math.cos(a)*d,y=oy+32+Math.sin(a)*d,s=6+r()*10;
+        const gr=g.createRadialGradient(x,y,0,x,y,s);
+        gr.addColorStop(0,'rgba(255,255,255,'+alpha+')');gr.addColorStop(1,'rgba(255,255,255,0)');
+        g.fillStyle=gr;g.fillRect(ox,oy,64,64);}};
+    puff(0,0,26,16,.38);            // soft (nuvem/vapor/fumaça clara)
+    puff(64,0,34,22,.3);            // fumaça irregular
+    {const gr=g.createRadialGradient(32,96,0,32,96,14); // faísca
+     gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(0.35,'rgba(255,255,255,.55)');
+     gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,64,64,64);}
+    {const gr=g.createRadialGradient(96,96,10,96,96,30); // anel
+     gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(0.72,'rgba(255,255,255,.5)');
+     gr.addColorStop(0.85,'rgba(255,255,255,.12)');gr.addColorStop(1,'rgba(255,255,255,0)');
+     g.fillStyle=gr;g.fillRect(64,64,64,64);}
+    const t=this.texture(c);
+    const gl=this.gl;
+    gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return t;
   }
   texture(src,existing){
     const gl=this.gl,t=existing||gl.createTexture();
@@ -288,21 +391,27 @@ class Renderer{
   drawBills(list,e,cam,vp,basis,additive,fog){
     if(!list.length)return;
     const gl=this.gl,p=this.bill,d=this.billData;let o=0;
-    const corners=[[-1,-1,0,0],[1,-1,1,0],[1,1,1,1],[-1,-1,0,0],[1,1,1,1],[-1,1,0,1]];
+    const corners=Renderer._corners;
     for(const b of list){
       if(o+54>d.length)break;
+      const kind=b.kind||0,uo=(kind%2)*0.5,vo=kind<2?0:0.5;
       for(const k of corners){
         for(let i=0;i<3;i++)d[o++]=b.p[i]+(basis.r[i]*k[0]+basis.u[i]*k[1]*(b.flat||1))*b.s;
-        d[o++]=k[2];d[o++]=k[3];d[o++]=b.c[0];d[o++]=b.c[1];d[o++]=b.c[2];d[o++]=b.c[3];
+        d[o++]=uo+k[2]*0.5;d[o++]=vo+k[3]*0.5;
+        d[o++]=b.c[0];d[o++]=b.c[1];d[o++]=b.c[2];d[o++]=b.c[3];
       }
     }
     this.use(p);this.env(p,e,cam);
     gl.uniformMatrix4fv(p.u.uVP,false,vp);gl.uniform1f(p.u.uFog,fog?1:0);
     gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.puff);
-    gl.bindBuffer(gl.ARRAY_BUFFER,this.billBuf);gl.bufferData(gl.ARRAY_BUFFER,d.subarray(0,o),gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.billBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,d.subarray(0,o));
+    if(p.u.uBillShade)gl.uniform1f(p.u.uBillShade,this.billShade||0);
     this.attr(p,'aPos',3,9,0);this.attr(p,'aUV',2,9,3);this.attr(p,'aCol',4,9,5);
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
     gl.drawArrays(gl.TRIANGLES,0,o/9);
     gl.depthMask(true);gl.disable(gl.BLEND);
+    this._count(o/27,o/54);
   }
 }
+Renderer._corners=[[-1,-1,0,0],[1,-1,1,0],[1,1,1,1],[-1,-1,0,0],[1,1,1,1],[-1,1,0,1]];

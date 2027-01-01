@@ -34,48 +34,147 @@ const COMBAT_DIFF={
 // reaction/aim/damage, roles set *how* each pilot fights (geometry,
 // energy, discipline), so a wave reads as a flight, not clones.
 const ENEMY_ROLES={
-  cacador:     {label:'Caçador',      bank:1.12,speed:1.04,burst:1.0, evade:1.1, retreatAt:0.52,desc:'Persegue sem largar; entra na curva com você.'},
-  interceptador:{label:'Interceptador',bank:0.92,speed:1.16,burst:0.85,evade:0.9, retreatAt:0.55,desc:'Vem rápido e de frente; passa atirando e volta.'},
-  ala:         {label:'Ala',          bank:1.0, speed:1.0, burst:0.9, evade:1.0, retreatAt:0.58,desc:'Voa deslocado do líder e cobre a retaguarda dele.'},
-  pesado:      {label:'Pesado',       bank:0.78,speed:0.9, burst:1.35,evade:0.65,retreatAt:0.42,desc:'Bimotor lento e teimoso; rajadas longas, recua tarde.'},
-  as:          {label:'Ás',           bank:1.22,speed:1.1, burst:1.15,evade:1.35,retreatAt:0.34,desc:'Piloto veterano: energia, tesoura e mísseis.'}
+  cacador:     {label:'Caçador',      bank:1.12,speed:1.04,burst:1.0, evade:1.1, retreatAt:0.52,desc:'Persegue sem largar; entra na curva com você.',doctrine:'pressão em curva e vertical'},
+  interceptador:{label:'Interceptador',bank:0.92,speed:1.16,burst:0.85,evade:0.9, retreatAt:0.55,desc:'Vem rápido e de frente; passa atirando e volta.',doctrine:'passagem e extensão'},
+  ala:         {label:'Ala',          bank:1.0, speed:1.0, burst:0.9, evade:1.0, retreatAt:0.58,desc:'Voa deslocado do líder e cobre a retaguarda dele.',doctrine:'cobertura do líder'},
+  pesado:      {label:'Pesado',       bank:0.78,speed:0.9, burst:1.35,evade:0.65,retreatAt:0.42,desc:'Bimotor lento e teimoso; rajadas longas, recua tarde.',doctrine:'mergulho e zoom'},
+  as:          {label:'Ás',           bank:1.22,speed:1.1, burst:1.15,evade:1.35,retreatAt:0.34,desc:'Piloto veterano: energia, tesoura e mísseis.',doctrine:'alterna por geometria e dano'}
 };
 
 // Operação Final campaign: six connected operations. Each mission has a
 // briefing, secondary objectives (grade/reward, never a hard fail), a
 // par time for grading and the role mix of every wave.
 const MISSIONS=[
-  {id:'intercept',name:'1 · INTERCEPTAÇÃO',type:'destroy',kills:2,waves:1,perWave:2,
+  {id:'intercept',env:'golden',name:'1 · INTERCEPTAÇÃO',type:'destroy',kills:2,waves:1,perWave:2,
    time:0,par:240,roles:[['interceptador','cacador']],
    briefing:'Dois caças hostis cruzaram a costa ao amanhecer. Você já está no ar: trave o alvo, derrube os dois e volte inteiro.',
    secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'rapido',label:'Terminar em até 4 min'}],
    desc:'Dois caças hostis se aproximam da ilha. Decole em voo, trave o alvo, derrube os dois e volte inteiro.'},
-  {id:'defense',name:'2 · DEFESA DA BASE',type:'destroy',kills:4,waves:2,perWave:3,
+  {id:'defense',env:'night',name:'2 · DEFESA DA BASE',type:'destroy',kills:4,waves:2,perWave:3,
    time:360,par:330,roles:[['cacador','ala'],['interceptador','cacador','ala']],
    briefing:'A base aérea está sob ataque em duas ondas. Segure o céu sobre a pista: 4 hostis neutralizados antes do tempo acabar.',
    secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 25%'}],
    desc:'Duas ondas atacam a base aérea. Derrube 4 hostis antes que o tempo acabe.'},
-  {id:'patrol',name:'3 · PATRULHA ARMADA',type:'patrol',kills:2,waves:1,perWave:2,
+  {id:'patrol',env:'day',name:'3 · PATRULHA ARMADA',type:'patrol',kills:2,waves:1,perWave:2,
    time:420,par:390,waypoints:3,roles:[['cacador','ala']],
    briefing:'Patrulhe os três pontos sobre a ilha e derrube os interceptadores que vão tentar te expulsar da rota.',
    secondary:[{id:'rapido',label:'Terminar em até 6 min 30 s'},{id:'canhao',label:'Sem lançar mísseis'}],
    desc:'Passe pelos 3 pontos de patrulha sobre a ilha e derrube os 2 interceptadores que vão aparecer.'},
-  {id:'waves',name:'4 · CÉU HOSTIL',type:'destroy',kills:6,waves:3,perWave:3,
+  {id:'waves',env:'overcast',name:'4 · CÉU HOSTIL',type:'destroy',kills:6,waves:3,perWave:3,
    time:0,par:540,roles:[['interceptador','cacador'],['cacador','ala','pesado'],['cacador','interceptador','ala']],
    briefing:'Três ondas seguidas, cada vez mais agressivas, incluindo um bimotor pesado. Sobreviva e limpe o céu.',
    secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 25%'}],
    desc:'Três ondas seguidas, cada vez mais agressivas. Sobreviva e limpe o céu.'},
-  {id:'amanhecer',name:'5 · ATAQUE AO AMANHECER',type:'destroy',kills:5,waves:2,perWave:3,
+  {id:'amanhecer',env:'golden',name:'5 · ATAQUE AO AMANHECER',type:'destroy',kills:5,waves:2,perWave:3,
    time:420,par:360,roles:[['pesado','ala','cacador'],['interceptador','cacador','ala']],
    briefing:'Ao primeiro sinal de luz, uma força de ataque vem pelo mar em direção ao porto. Intercepte sobre a água: 5 hostis, relógio correndo.',
    secondary:[{id:'canhao',label:'Sem lançar mísseis'},{id:'rapido',label:'Terminar em até 6 min'}],
    desc:'Força de ataque sobre o mar ao amanhecer. Neutralize 5 hostis em 7 minutos.'},
-  {id:'ultima',name:'6 · ÚLTIMA LINHA',type:'destroy',kills:7,waves:3,perWave:3,
+  {id:'ultima',env:'golden',name:'6 · ÚLTIMA LINHA',type:'destroy',kills:7,waves:3,perWave:3,
    time:0,par:600,ace:true,roles:[['cacador','ala'],['pesado','interceptador','cacador'],['as','ala','cacador']],
    briefing:'A última onda traz o ás deles. Três ondas, sete hostis, nenhum recuo: feche a operação.',
    secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 30%'}],
    desc:'Três ondas e o ás inimigo na última. Neutralize 7 hostis e complete a campanha.'}
 ];
+
+// ---- Mission templates (Skyline 6.3) --------------------------------
+// The six campaign missions are unchanged in completion rules. Templates
+// are opt-in mission definitions the shell can start via
+// startMission(defObject, difficulty, player): RTB (land and stop on
+// the runway after neutralising), reconnaissance gates with altitude/
+// speed windows, and line interception (hostiles must not cross a
+// line). Every template has a clear fail/recovery path — no softlock:
+// gates can be re-flown, RTB warns then fails if immobilised off the
+// runway, and the line only arms for hostiles that started on the safe
+// side (spawn geometry can never insta-fail the mission).
+const MISSION_ENVS=['day','golden','overcast','night'];
+const MISSION_TYPES=['destroy','patrol','recon','line'];
+function _missionNum(v,lo,hi,fb){
+  return Number.isFinite(+v)&&v!==null&&v!==''?clamp(+v,lo,hi):fb;
+}
+function normalizeMissionDef(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const str=(v,fb,max)=>typeof v==='string'&&v.trim()?v.slice(0,max||160):fb;
+  const def={
+    id:str(raw.id,'personalizada',40).replace(/[^a-z0-9-]/gi,'-').toLowerCase(),
+    name:str(raw.name,'MISSÃO PERSONALIZADA',80),
+    type:MISSION_TYPES.includes(raw.type)?raw.type:'destroy',
+    env:MISSION_ENVS.includes(raw.env)?raw.env:null,
+    kills:Math.floor(_missionNum(raw.kills,0,30,0)),
+    waves:Math.floor(_missionNum(raw.waves,0,6,0)),
+    perWave:Math.floor(_missionNum(raw.perWave,0,6,0)),
+    time:_missionNum(raw.time,0,3600,0),
+    par:_missionNum(raw.par,0,3600,300),
+    ace:!!raw.ace,rtb:!!raw.rtb,
+    waypoints:Math.floor(_missionNum(raw.waypoints,0,6,3)),
+    briefing:str(raw.briefing,'',600),desc:str(raw.desc,'',400),
+    roles:[],secondary:[],gates:[],line:null
+  };
+  if(Array.isArray(raw.roles))
+    def.roles=raw.roles.slice(0,6).map(wave=>Array.isArray(wave)
+      ?wave.filter(r=>ENEMY_ROLES[r]).slice(0,6):[]);
+  if(Array.isArray(raw.secondary))
+    def.secondary=raw.secondary.slice(0,4)
+      .filter(x=>x&&typeof x==='object')
+      .map(x=>({id:str(x.id,'secundario',30),label:str(x.label,'Objetivo secundário',120)}));
+  if(Array.isArray(raw.gates))
+    def.gates=raw.gates.slice(0,8).filter(g=>g&&Array.isArray(g.pos)
+      &&g.pos.length===3&&g.pos.every(Number.isFinite)).map((g,i)=>({
+      label:str(g.label,'Marco '+(i+1),60),
+      pos:[clamp(g.pos[0],-24000,24000),clamp(g.pos[1],80,6000),clamp(g.pos[2],-24000,24000)],
+      radius:_missionNum(g.radius,250,2000,700),
+      altMin:_missionNum(g.altMin,0,6000,0),altMax:_missionNum(g.altMax,0,8000,8000),
+      speedMin:_missionNum(g.speedMin,0,400,0),speedMax:_missionNum(g.speedMax,0,500,500)
+    }));
+  if(raw.line&&typeof raw.line==='object'
+     &&(raw.line.axis==='x'||raw.line.axis==='z')){
+    def.line={axis:raw.line.axis,
+      at:_missionNum(raw.line.at,-24000,24000,0),
+      dir:raw.line.dir<0?-1:1,
+      label:str(raw.line.label,'linha de interceptação',60)};
+  }
+  // A recon mission without gates or a line mission without a line
+  // would softlock: degrade to a plain destroy objective instead.
+  if(def.type==='recon'&&!def.gates.length)def.type='destroy';
+  if(def.type==='line'&&!def.line)def.type='destroy';
+  if(def.type==='recon'&&def.kills===0){def.waves=0;def.perWave=0;}
+  return def;
+}
+/** Ready-made template definitions; overrides are normalised the same way. */
+function missionTemplate(kind,overrides){
+  const bases={
+    rtb:{id:'rtb',name:'RETORNO À BASE',type:'destroy',env:'golden',rtb:true,
+      kills:2,waves:1,perWave:2,time:0,par:420,
+      roles:[['interceptador','cacador']],
+      briefing:'Neutralize os dois hostis e traga a aeronave de volta: pouse e pare na pista para concluir.',
+      desc:'Derrube 2 hostis, pouse e pare na pista.',
+      secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},
+        {id:'rapido',label:'Terminar em até 7 min'}]},
+    recon:{id:'recon',name:'RECONHECIMENTO',type:'recon',env:'day',
+      kills:0,waves:0,perWave:0,time:600,par:480,
+      gates:[
+        {label:'Marco do porto',pos:[4200,900,-4200],radius:800,
+          altMin:600,altMax:1400,speedMin:120,speedMax:260},
+        {label:'Marco da costa',pos:[-5200,1500,-2600],radius:800,
+          altMin:1100,altMax:2100,speedMin:140,speedMax:290},
+        {label:'Marco do sul',pos:[-1800,800,5200],radius:800,
+          altMin:500,altMax:1300,speedMin:110,speedMax:240}],
+      briefing:'Passe pelos três marcos dentro da janela de altitude e velocidade de cada um. Fora da janela, contorne e tente de novo.',
+      desc:'Três marcos com janela de altitude e velocidade.',
+      secondary:[{id:'rapido',label:'Terminar em até 8 min'},
+        {id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'}]},
+    line:{id:'linha',name:'INTERCEPTAÇÃO DE LINHA',type:'line',env:'overcast',
+      kills:3,waves:2,perWave:2,time:420,par:360,
+      roles:[['interceptador','cacador'],['cacador','ala']],
+      line:{axis:'z',at:900,dir:1,label:'linha da base'},
+      briefing:'Três hostis vêm em direção à base. Neutralize todos antes que qualquer um cruze a linha da base.',
+      desc:'Neutralize 3 hostis sem deixar nenhum cruzar a linha.',
+      secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},
+        {id:'precisao',label:'Precisão de canhão ≥ 25%'}]}
+  };
+  const base=bases[kind]||bases.rtb;
+  return normalizeMissionDef(Object.assign({},base,overrides||{}));
+}
 
 // Weighted integrity: losing the fuselage/engines matters more than a tip.
 function integrityOf(f){
@@ -127,6 +226,10 @@ function leadPoint(shooterPos,shooterVel,targetPos,targetVel,projSpeed){
 }
 
 const MAX_ENEMIES=6,MAX_PROJECTILES=192,MAX_MISSILES=24;
+// Callsigns por papel (Skyline 6.1): identidade individual no rádio/HUD,
+// sem nenhum efeito numérico. Sequência reinicia a cada sortie.
+const CALLSIGNS={cacador:'Lobo',interceptador:'Flecha',ala:'Escudo',
+  pesado:'Martelo',as:'Corvo'};
 
 class CombatSystem{
   constructor(world){
@@ -144,6 +247,8 @@ class CombatSystem{
     this.lockTarget=null;this.lockProgress=0;this.lockState='none'; // none|acquiring|locked
     this.lockRange=0;this.lockAngle=0;this.collisionCd=0;
     this.selected=null;this.threat=0;this.time=0;this.acc=0;
+    this.timeline=[];this.gates=[];this.gateIdx=0;
+    this.rtbPending=false;this.rtbDone=false;this._callsignSeq={};
     this.score=0;this.kills=0;this.neutralized=0;this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
     this.wave=0;this.spawnTimer=0;this.missionTime=0;this.state='idle'; // idle|active|complete|failed
     this.waypoints=[];this.waypointIdx=0;this.endReason='';
@@ -157,7 +262,34 @@ class CombatSystem{
     // the airframe (Kestrel 18 / Vanta 30), set by the shell.
     this.flares=this.flareMax||24;this.flareCd=0;this.flaresUsed=0;this.flaresEffective=0;
   }
-  emit(type,data){this.events.push({type,data});}
+  emit(type,data){
+    this.events.push({type,data});
+    // Debrief timeline (Skyline 6.4): plain, serialisable entries with
+    // mission-time stamps — never enemy/flight references, so summary()
+    // can hand it straight to the result screen. Bounded per sortie.
+    const keep=['missionStart','wave','firstContact','lock','kill',
+      'playerHit','criticalDamage','flare','flareEffective','waypoint',
+      'gate','gateHint','rtb','lineWarning','enemyRetreated','radio',
+      'missionEnd'];
+    if(!keep.includes(type)||!this.timeline)return;
+    if(type==='playerHit'&&this.timeline.some(e=>e.type==='playerHit')
+       &&!(data&&data.missile))return; // primeiro impacto + impactos de míssil
+    const d=data||{},entry={t:Math.round((this.missionTime||0)*10)/10,type};
+    if(d.enemy){entry.callsign=d.enemy.callsign||null;entry.role=d.enemy.role||null;}
+    if(d.zone)entry.zone=d.zone;
+    if(d.score!=null)entry.score=d.score;
+    if(d.text)entry.text=d.text;
+    if(d.wave!=null)entry.wave=d.wave;
+    if(d.count!=null)entry.count=d.count;
+    if(d.callsigns)entry.callsigns=d.callsigns.slice();
+    if(d.idx!=null)entry.idx=d.idx;
+    if(d.total!=null)entry.total=d.total;
+    if(d.reason)entry.reason=d.reason;
+    if(d.win!=null)entry.win=!!d.win;
+    if(d.mission)entry.mission=d.mission.id||null;
+    this.timeline.push(entry);
+    if(this.timeline.length>140)this.timeline.splice(0,this.timeline.length-140);
+  }
   diff(){return COMBAT_DIFF[this.difficulty]||COMBAT_DIFF.normal;}
 
   // ---------- mission lifecycle ----------
@@ -181,13 +313,25 @@ class CombatSystem{
     this.waypoints=[];this.waypointIdx=0;
     this.threat=0;this.acc=0;this.collisionCd=0;this.reinforceTimer=0;this.poolWarnAt=-99;
     this.streak=0;this.bestStreak=0;this.minIntegrity=1;this.radioFlags={};
+    // Skyline per-run state: debrief timeline, template progress and
+    // callsign sequence reset with everything else (no leak between runs).
+    this.timeline=[];this.gates=[];this.gateIdx=0;this._gateHintAt=-99;
+    this.rtbPending=false;this.rtbDone=false;this._callsignSeq={};
+    this._contactSeen=false;this._criticalSeen=false;this._lineWarned={};
   }
   startFree(){
     this.mission=null;this.state='idle';
     this.resetRunState();
   }
+  /**
+   * Start a campaign mission by id, or a template/custom definition
+   * object (missionTemplate()/normalizeMissionDef()). The returned def
+   * carries `env` — the forced environment the shell must apply.
+   */
   startMission(id,difficulty,player){
-    const def=MISSIONS.find(m=>m.id===id)||MISSIONS[0];
+    const def=(id&&typeof id==='object')
+      ?(normalizeMissionDef(id)||MISSIONS[0])
+      :(MISSIONS.find(m=>m.id===id)||MISSIONS[0]);
     this.mission=def;this.difficulty=COMBAT_DIFF[difficulty]?difficulty:'normal';
     this.state='active';
     this.resetRunState();
@@ -196,9 +340,16 @@ class CombatSystem{
       this.waypoints=[[4200,1400,-4200],[-5200,1700,-2600],[-1800,1300,5200]]
         .slice(0,def.waypoints||3);
     }
-    this.spawnWave(player);
+    if(def.gates&&def.gates.length)
+      this.gates=def.gates.map(g=>Object.assign({},g,{pos:g.pos.slice()}));
     this.emit('missionStart',{mission:def});
+    if((def.waves||0)>0&&(def.perWave||0)>0)this.spawnWave(player);
     return def;
+  }
+  /** Forced environment of the current mission, or null (player choice). */
+  missionEnv(){
+    return this.mission&&MISSION_ENVS.includes(this.mission.env)
+      ?this.mission.env:null;
   }
   clearProjectiles(){
     // Drop owner/target references too: a stale missile target must never
@@ -214,9 +365,22 @@ class CombatSystem{
     const m=this.mission;
     if(this.state==='complete')return 'Missão cumprida';
     if(this.state==='failed')return 'Missão falhou';
-    let s=`Neutralizados ${this.kills+this.neutralized}/${m.kills}`;
+    if(this.rtbPending){
+      let r='Retorne à base · pouse e pare na pista';
+      if(m.time>0){const left=Math.max(0,m.time-this.missionTime);
+        r+=` · ${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;}
+      return r;
+    }
+    let s=m.kills>0?`Neutralizados ${this.kills+this.neutralized}/${m.kills}`
+      :'Reconhecimento';
     if(m.waves>1)s+=` · Onda ${Math.min(this.wave,m.waves)}/${m.waves}`;
     if(m.type==='patrol')s+=` · Marcos ${Math.min(this.waypointIdx,this.waypoints.length)}/${this.waypoints.length}`;
+    if(this.gates.length){
+      s+=` · Marcos ${Math.min(this.gateIdx,this.gates.length)}/${this.gates.length}`;
+      const g=this.gates[this.gateIdx];
+      if(g)s+=` · ${g.label}: ${g.altMin}–${g.altMax} m, ${g.speedMin}–${g.speedMax} m/s`;
+    }
+    if(m.type==='line'&&m.line)s+=` · Segure a ${m.line.label}`;
     if(m.time>0){const left=Math.max(0,m.time-this.missionTime);
       s+=` · ${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;}
     return s;
@@ -238,25 +402,35 @@ class CombatSystem{
     const fwd=Q.rot(player.q,[0,0,-1]);
     const side=Q.rot(player.q,[1,0,0]);
     const roleMix=(this.mission.roles&&this.mission.roles[this.wave-1])||[];
-    let spawned=0;
+    // Wave allocation (Skyline 6.1): each slot gets its own bearing and
+    // altitude band so the wave never stacks on a single axis. Bearings
+    // rotate per wave; role geometry still reads (interceptors merge
+    // head-on, wingmen offset/high, heavies low, ace with altitude).
+    const bearings=[-0.62,-0.2,0.24,0.66,-0.42,0.45];
+    const altBands=[-260,380,700,60,-80,520];
+    let spawned=0;const callsigns=[];
     for(let i=0;i<count;i++){
       const role=roleMix[i]||['cacador','interceptador','ala','pesado'][(this.wave+i)%4];
       const type=role==='pesado'||role==='as'?'vanta':(this.wave+i)%2?'vanta':'kestrel';
-      // Role geometry: interceptors merge head-on and fast, wingmen sit
-      // offset and higher, heavies come lower and slower, the ace dives
-      // in with an altitude advantage.
-      const dist=role==='interceptador'?3800+i*420:3300+i*520;
-      const off=(i-(count-1)/2)*760+(role==='ala'?620:0);
-      const pos=V.add(player.pos,V.add(V.mul(fwd,dist),V.mul(side,off)));
-      const altOff=role==='as'?620:role==='ala'?420:role==='pesado'?-320:(i%2?260:-140);
+      let bearing=bearings[(i+this.wave-1)%bearings.length];
+      if(role==='interceptador')bearing*=0.35;
+      else if(role==='ala')bearing+=bearing>=0?0.28:-0.28;
+      else if(role==='pesado')bearing*=0.7;
+      const dist=(role==='interceptador'?3800:3300)+(i%3)*420;
+      const dir=V.add(V.mul(fwd,Math.cos(bearing)),V.mul(side,Math.sin(bearing)));
+      const pos=V.add(player.pos,V.mul(dir,dist));
+      const roleAlt=role==='as'?450:role==='ala'?300:role==='pesado'?-350:
+        role==='interceptador'?120:0;
+      const altOff=altBands[(i+this.wave)%altBands.length]+roleAlt;
       pos[1]=clamp(player.pos[1]+altOff,650,4600);
       pos[1]=Math.max(pos[1],this.world.height(pos[0],pos[2])+520);
       const heading=Math.atan2(player.pos[0]-pos[0],-(player.pos[2]-pos[2]));
       const speed=role==='interceptador'?262:role==='pesado'?196:role==='as'?248:228;
-      if(this.spawnEnemy(type,pos,heading,speed,role))spawned++;
+      const e=this.spawnEnemy(type,pos,heading,speed,role);
+      if(e){spawned++;callsigns.push(e.callsign);}
     }
     if(!spawned){this.wave--;return 0;}
-    this.emit('wave',{wave:this.wave,count:spawned});
+    this.emit('wave',{wave:this.wave,count:spawned,callsigns});
     if(this.mission.ace&&this.wave===this.mission.waves)
       this.emit('radio',{text:'Controle: o ás deles entrou no setor. Cuidado redobrado.'});
     else if(this.wave>1)
@@ -275,7 +449,13 @@ class CombatSystem{
     flight.throttle=0.78;flight.spool=flight.spoolL=flight.spoolR=0.78;
     flight.gearDown=false;flight.gear=0;flight.onGround=false;flight.airTime=10;
     flight.prev={pos:flight.pos.slice(),q:flight.q.slice()};
-    const e={id:this._id++,type,def,flight,role:ENEMY_ROLES[role]?role:'cacador',state:'intercept',stateTime:0,
+    const roleId=ENEMY_ROLES[role]?role:'cacador';
+    this._callsignSeq=this._callsignSeq||{};
+    const seq=(this._callsignSeq[roleId]=(this._callsignSeq[roleId]||0)+1);
+    const e={id:this._id++,type,def,flight,role:roleId,
+      callsign:(CALLSIGNS[roleId]||'Hostil')+' '+seq,
+      phase:'merge',phaseTimer:0,leaderId:null,
+      state:'intercept',stateTime:0,
       decideTimer:Math.random()*0.1,burst:0,pause:1+Math.random(),missileCd:9+Math.random()*6,
       evadeDir:1,evadeTimer:0,evadeCd:0,threatTimer:0,integrity:1,dead:false,scored:false,removeTimer:0,
       assist:new FlightAssist(),seed:Math.random()*100,lastHitBy:null,lastHitAt:-99,hitFlash:0,radii:radiiOf(def)};
@@ -473,6 +653,126 @@ class CombatSystem{
     return e.threatTimer>diff.reaction/(role.evade||1)&&e.evadeCd<=0
       &&Math.random()<Math.min(1,(diff.evade+0.3)*(role.evade||1));
   }
+  /** Nearest ally worth covering: non-wingmen first, then anyone. */
+  _leaderOf(e){
+    let best=null,bestScore=1e18;
+    for(const o of this.enemies){
+      if(o===e||o.dead||o.state==='gone')continue;
+      const d=V.len(V.sub(o.flight.pos,e.flight.pos));
+      const score=d+(o.role==='ala'?5000:0);
+      if(score<bestScore){bestScore=score;best=o;}
+    }
+    return best;
+  }
+  /**
+   * Doctrine by role (Skyline 6.1) — geometry only, no numeric buff:
+   * reaction/aim/damage/burst still come from difficulty + role
+   * multipliers, pitch/bank caps are untouched, and extension/zoom/
+   * formation phases cannot fire (aiWeapons), which offsets the better
+   * coordination. Returns {aim,desiredSpeed,boost} or null to keep the
+   * generic pursuit aim.
+   */
+  _doctrineAim(e,player,dist,baseAim,baseSpeed){
+    const f=e.flight;
+    const toPlayer=V.mul(V.sub(player.pos,f.pos),1/Math.max(dist,1));
+    const myFwd=Q.rot(f.q,[0,0,-1]);
+    const ahead=V.dot(myFwd,toPlayer);          // >0: jogador à frente
+    const altDiff=f.pos[1]-player.pos[1];
+    if(e.role==='interceptador'){
+      // Passagem e extensão: after the merge, extend straight and climb
+      // to regain separation instead of turning with the player.
+      if(e.phase!=='extensao'&&dist<620&&ahead<0.25){
+        e.phase='extensao';e.phaseTimer=3.2;}
+      if(e.phase==='extensao'){
+        if(e.phaseTimer<=0||dist>2400)e.phase='merge';
+        else return {aim:V.add(f.pos,V.add(V.mul(myFwd,3200),[0,420,0])),
+          desiredSpeed:300,boost:true};
+      }
+      e.phase='merge';
+      return null;
+    }
+    if(e.role==='cacador'){
+      // Pressão em curva/vertical: convert altitude into the turn and
+      // cap speed in close so he stays in the curve instead of
+      // overshooting — persistence, not extra speed.
+      e.phase='pressao';
+      const aim=V.add(baseAim,[0,clamp(-altDiff*0.25,-220,220),0]);
+      return {aim,desiredSpeed:dist<1300?Math.min(baseSpeed,252):baseSpeed};
+    }
+    if(e.role==='pesado'){
+      // Mergulho/zoom: dive through, then zoom-climb away; never a
+      // sustained turning fight he would lose anyway.
+      if(e.phase!=='zoom'&&dist<760){e.phase='zoom';e.phaseTimer=4;}
+      if(e.phase==='zoom'){
+        if(e.phaseTimer<=0&&dist>1500)e.phase='mergulho';
+        else return {aim:V.add(f.pos,V.add(V.mul(myFwd,3000),[0,680,0])),
+          desiredSpeed:285,boost:true};
+      }
+      if(altDiff<-520&&dist>1600){
+        e.phase='subida';
+        return {aim:V.add(baseAim,[0,620,0]),desiredSpeed:272,boost:true};
+      }
+      e.phase='mergulho';
+      return {aim:V.add(baseAim,[0,-110,0]),desiredSpeed:baseSpeed};
+    }
+    if(e.role==='ala'){
+      // Cobertura: station offset from the leader; the moment the
+      // player settles behind the leader, the wingman attacks the
+      // pursuer instead of chasing his own merge.
+      const leader=this._leaderOf(e);
+      e.leaderId=leader?leader.id:null;
+      if(!leader){e.phase='solo';return null;}
+      const lf=leader.flight;
+      const leaderFwd=Q.rot(lf.q,[0,0,-1]);
+      const leaderSide=Q.rot(lf.q,[1,0,0]);
+      const toLeader=V.sub(lf.pos,player.pos);
+      const playerToLeader=V.len(toLeader);
+      const playerBehind=V.dot(leaderFwd,
+        V.mul(V.sub(player.pos,lf.pos),1/Math.max(playerToLeader,1)))<-0.25;
+      const playerAiming=V.dot(Q.rot(player.q,[0,0,-1]),
+        V.mul(toLeader,1/Math.max(playerToLeader,1)))>0.86;
+      if(playerBehind&&playerAiming&&playerToLeader<2800){
+        e.phase='cobre';
+        return {aim:leadPoint(f.pos,f.vel,player.pos,player.vel,300),
+          desiredSpeed:baseSpeed};
+      }
+      const station=V.add(lf.pos,V.add(
+        V.mul(leaderSide,(e.id%2?680:-680)),
+        V.add(V.mul(leaderFwd,-520),[0,280,0])));
+      if(V.len(V.sub(station,f.pos))>900&&dist>1500){
+        e.phase='formatura';
+        return {aim:station,desiredSpeed:clamp(baseSpeed+40,230,320)};
+      }
+      e.phase='apoio';
+      const aim=V.add(baseAim,V.mul(leaderSide,e.id%2?380:-380));
+      aim[1]+=220;
+      return {aim,desiredSpeed:baseSpeed};
+    }
+    if(e.role==='as'){
+      // Alterna por geometria/dano, com histerese para não oscilar:
+      // danificado e perto -> notch; alto -> mergulho; longe -> energia;
+      // senão pressão em curva.
+      if(e.phaseTimer<=0){
+        if(e.integrity<0.62&&dist<1500){e.phase='notch';e.phaseTimer=2.6;}
+        else if(altDiff>320&&dist>1100){e.phase='mergulho';e.phaseTimer=3;}
+        else if(dist>2100){e.phase='energia';e.phaseTimer=3;}
+        else{e.phase='pressao';e.phaseTimer=2.6;}
+      }
+      if(e.phase==='notch'){
+        const side=Q.rot(f.q,[e.evadeDir,0,0]);
+        return {aim:V.add(f.pos,V.add(V.mul(side,2600),[0,320,0])),
+          desiredSpeed:300,boost:true};
+      }
+      if(e.phase==='energia')
+        return {aim:V.add(baseAim,[0,520,0]),
+          desiredSpeed:Math.max(baseSpeed,305),boost:true};
+      if(e.phase==='pressao')
+        return {aim:V.add(baseAim,[0,clamp(-altDiff*0.2,-180,180),0]),
+          desiredSpeed:dist<1300?Math.min(baseSpeed,262):baseSpeed};
+      return null; // mergulho: perseguição genérica com vantagem de altura
+    }
+    return null;
+  }
   aiControl(e,player,dt){
     const f=e.flight,diff=this.diff();
     const input={pitch:0,roll:0,yaw:0,throttle:0.78,brake:false,boost:false};
@@ -518,25 +818,18 @@ class CombatSystem{
       const energyLow=f.tas<185&&f.pos[1]<player.pos[1]+150;
       let desiredSpeed=(dist>2600?338:dist>900?275:222)*(role.speed||1);
       if(energyLow)desiredSpeed=Math.max(desiredSpeed,300);
+      // Doctrine shapes the aim/speed; overshoot break above still wins
+      // when very close (dist<520 keeps the generic break aim).
+      e.phaseTimer=Math.max(0,(e.phaseTimer||0)-dt);
+      let doctrineBoost=false;
+      if(dist>=520){
+        const doc=this._doctrineAim(e,player,dist,aim,desiredSpeed);
+        if(doc){aim=doc.aim;desiredSpeed=doc.desiredSpeed;doctrineBoost=!!doc.boost;}
+      }
       input.throttle=clamp(0.62+(desiredSpeed-f.tas)/110,0.2,1);
       if(f.tas>desiredSpeed+38)input.airbrake=true;
-      if(dist>900||energyLow)input.boost=true;
+      if(dist>900||energyLow||doctrineBoost)input.boost=true;
       if(energyLow&&dist>700)aim[1]=Math.max(aim[1],f.pos[1]+520);
-      // Wingman station-keeping: offset from the nearest ally so the
-      // flight attacks from two bearings instead of stacking on one rail.
-      if(e.role==='ala'){
-        let leader=null,ld=1e9;
-        for(const o of this.enemies){
-          if(o===e||o.dead||o.state==='gone')continue;
-          const d=V.len(V.sub(o.flight.pos,f.pos));
-          if(d<ld){ld=d;leader=o;}
-        }
-        if(leader&&ld<2600){
-          const sideL=Q.rot(leader.flight.q,[1,0,0]);
-          aim=V.add(aim,V.mul(sideL,(e.id%2?1:-1)*420));
-          aim[1]+=260;
-        }
-      }
       // Separation: never fly through a wingman (also stops the whole
       // wave merging into a single target blob).
       for(const o of this.enemies){
@@ -586,6 +879,10 @@ class CombatSystem{
     const f=e.flight,diff=this.diff();
     e.pause-=dt;e.missileCd-=dt;
     if(e.dead||e.state==='retreat'||e.state==='evade')return;
+    // Doctrine discipline: extending/zooming/rejoining pilots do not
+    // fire — coordination is paid for with firing windows, not added
+    // on top of them.
+    if(e.phase==='extensao'||e.phase==='zoom'||e.phase==='formatura')return;
     const rel=V.sub(player.pos,f.pos),dist=V.len(rel);
     const fwd=Q.rot(f.q,[0,0,-1]);
     const aim=leadPoint(f.pos,f.vel,player.pos,player.vel,980);
@@ -652,11 +949,27 @@ class CombatSystem{
     this.emit('kill',{enemy:e,owner,score:gained});
     this.checkMissionEnd();
   }
+  objectivesDone(){
+    if(!this.mission)return false;
+    const m=this.mission;
+    const patrolDone=m.type!=='patrol'||this.waypointIdx>=this.waypoints.length;
+    const gatesDone=!this.gates.length||this.gateIdx>=this.gates.length;
+    return this.kills+this.neutralized>=m.kills&&patrolDone&&gatesDone;
+  }
   checkMissionEnd(){
     if(!this.mission||this.state!=='active')return;
     const m=this.mission;
-    const patrolDone=m.type!=='patrol'||this.waypointIdx>=this.waypoints.length;
-    if(this.kills+this.neutralized>=m.kills&&patrolDone){
+    if(this.objectivesDone()){
+      // RTB template: neutralising is not enough — bring it home. The
+      // landing itself is polled in update() with the player flight.
+      if(m.rtb&&!this.rtbDone){
+        if(!this.rtbPending){
+          this.rtbPending=true;this._rtbStuckTimer=0;this._rtbWarned=false;
+          this.emit('rtb',{});
+          this.emit('radio',{text:'Controle: área limpa. Retorne à base, pouse e pare na pista.'});
+        }
+        return;
+      }
       this.state='complete';
       const timeBonus=m.time>0?Math.round(Math.max(0,m.time-this.missionTime)*4):0;
       const accBonus=this.shots>0?Math.round(500*Math.min(1,this.cannonHits/Math.max(1,this.shots))):0;
@@ -767,6 +1080,92 @@ class CombatSystem{
     }
   }
 
+  /**
+   * Template objectives + debrief markers, polled once per frame while
+   * the mission is active. Every branch either progresses, warns, or
+   * fails with a pt-BR reason — nothing waits forever (no softlock).
+   */
+  _updateTemplates(dt,player,integ){
+    if(!this._contactSeen){
+      const near=this.aliveEnemies().find(e=>
+        V.len(V.sub(e.flight.pos,player.pos))<6500);
+      if(near){this._contactSeen=true;this.emit('firstContact',{enemy:near});}
+    }
+    if(!this._criticalSeen&&integ<0.45){
+      this._criticalSeen=true;this.emit('criticalDamage',{});
+    }
+    // Recon gates: horizontal capture radius, altitude/speed windows
+    // checked separately so a miss is a hint + another pass, not a fail.
+    if(this.gates.length&&this.gateIdx<this.gates.length&&!player.crashed){
+      const g=this.gates[this.gateIdx];
+      const horiz=Math.hypot(player.pos[0]-g.pos[0],player.pos[2]-g.pos[2]);
+      if(horiz<g.radius&&!player.onGround){
+        const alt=player.pos[1];
+        const speed=player.tas!=null?player.tas:V.len(player.vel);
+        const altOk=alt>=g.altMin&&alt<=g.altMax;
+        const spdOk=speed>=g.speedMin&&speed<=g.speedMax;
+        if(altOk&&spdOk){
+          this.gateIdx++;this.score+=300;
+          this.emit('gate',{idx:this.gateIdx,total:this.gates.length,
+            label:g.label});
+          this.emit('radio',{text:'Controle: '+g.label+' registrado ('+
+            this.gateIdx+'/'+this.gates.length+').'});
+          this.checkMissionEnd();
+        }else if(this.missionTime-this._gateHintAt>4){
+          this._gateHintAt=this.missionTime;
+          const reason=!altOk?(alt<g.altMin?'baixo':'alto')
+            :(speed<g.speedMin?'lento':'rápido');
+          this.emit('gateHint',{idx:this.gateIdx+1,total:this.gates.length,
+            label:g.label,reason});
+          this.emit('radio',{text:'Controle: fora da janela no '+g.label+
+            ' ('+reason+'). Contorne e tente de novo.'});
+        }
+      }
+    }
+    // Line interception: armed only from the safe side, warned once
+    // per hostile, retreating/dead hostiles never fail the mission.
+    const line=this.mission&&this.mission.line;
+    if(line&&this.state==='active'){
+      const axisIdx=line.axis==='x'?0:2;
+      for(const e of this.aliveEnemies()){
+        if(e.state==='retreat')continue;
+        const signed=line.dir*(e.flight.pos[axisIdx]-line.at);
+        if(signed<=-200)e._lineArmed=true;
+        if(!e._lineArmed)continue;
+        if(signed>-1500&&!this._lineWarned[e.id]){
+          this._lineWarned[e.id]=true;
+          this.emit('lineWarning',{enemy:e});
+          this.emit('radio',{text:'Controle: '+e.callsign+
+            ' se aproxima da '+line.label+'. Intercepte agora.'});
+        }
+        if(signed>0){
+          this.failMission(e.callsign+' cruzou a '+line.label+'.');
+          break;
+        }
+      }
+    }
+    // RTB: stopped on the runway completes; stopped off it warns, then
+    // fails as immobilised instead of hanging the sortie forever.
+    if(this.rtbPending&&this.state==='active'&&!player.crashed){
+      const speed=player.tas!=null?player.tas:V.len(player.vel);
+      const onRunway=this.world.onRunway
+        ?this.world.onRunway(player.pos[0],player.pos[2])
+        :(Math.abs(player.pos[0])<38&&Math.abs(player.pos[2])<1560);
+      if(player.onGround&&speed<2&&onRunway){
+        this.rtbDone=true;this.rtbPending=false;
+        this.checkMissionEnd();
+      }else if(player.onGround&&speed<2){
+        this._rtbStuckTimer=(this._rtbStuckTimer||0)+dt;
+        if(this._rtbStuckTimer>5&&!this._rtbWarned){
+          this._rtbWarned=true;
+          this.emit('radio',{text:'Controle: você parou fora da pista. '+
+            'Decole e pouse na pista, ou a missão será encerrada.'});
+        }
+        if(this._rtbStuckTimer>25)
+          this.failMission('Pouso fora da pista: aeronave imobilizada.');
+      }else this._rtbStuckTimer=0;
+    }
+  }
   // ---------- main update ----------
   update(dt,player,controls){
     this.time+=dt;
@@ -786,6 +1185,7 @@ class CombatSystem{
           this.checkMissionEnd();
         }
       }
+      if(this.state==='active')this._updateTemplates(dt,player,integ);
       // Wave pacing: next wave quickly when the sky clears, and overlap
       // the following wave while one hostile remains so the fight never
       // goes quiet waiting for a lone straggler (caps still respected).
@@ -899,7 +1299,7 @@ class CombatSystem{
       let rx=(dx*cos-dz*sin)/range,rz=(dx*sin+dz*cos)/range;
       const rl=Math.hypot(rx,rz);
       if(rl>1){rx/=rl;rz/=rl;} // circular clamp: bearing preserved
-      return {enemy:en,x:rx,y:rz,
+      return {enemy:en,callsign:en.callsign,role:en.role,x:rx,y:rz,
         dist,altDiff:en.flight.pos[1]-player.pos[1],
         locked:this.lockTarget===en&&this.lockState==='locked',
         selected:this.selected===en};
@@ -935,7 +1335,9 @@ class CombatSystem{
     const rel=V.sub(e.flight.pos,player.pos),dist=V.len(rel);
     const rv=V.sub(e.flight.vel,player.vel);
     const closure=dist>1?-V.dot(rv,rel)/dist:0;
-    return {enemy:e,dist,closure,role:e.role,integrity:e.integrity,
+    return {enemy:e,dist,closure,role:e.role,callsign:e.callsign,
+      doctrine:(ENEMY_ROLES[e.role]||{}).doctrine||'',phase:e.phase,
+      integrity:e.integrity,
       altDiff:e.flight.pos[1]-player.pos[1]};
   }
   summary(){
@@ -947,6 +1349,18 @@ class CombatSystem{
       integrity:this.minIntegrity,bestStreak:this.bestStreak,
       flaresUsed:this.flaresUsed,flaresEffective:this.flaresEffective,
       secondary:sec,secondaryDone:sec.filter(x=>x.state==='done').length,
-      secondaryTotal:sec.length,parTime:this.mission?this.mission.par||0:0};
+      secondaryTotal:sec.length,parTime:this.mission?this.mission.par||0:0,
+      missionId:this.mission?this.mission.id:null,
+      missionType:this.mission?this.mission.type:null,
+      env:this.missionEnv(),
+      phase:this.state==='complete'?'complete':this.state==='failed'?'failed'
+        :this.rtbPending?'rtb':'active',
+      rtbPending:this.rtbPending,rtbDone:this.rtbDone,
+      gatesDone:this.gateIdx,gatesTotal:this.gates.length,
+      landedCritical:!!(this.rtbDone&&this.minIntegrity<0.45),
+      // Debrief timeline (6.4): [{t,type,callsign?,role?,zone?,score?,
+      // text?,...}] in mission seconds, plain data only.
+      events:(this.timeline||[]).slice(),
+      timeline:(this.timeline||[]).slice()};
   }
 }

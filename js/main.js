@@ -2,17 +2,56 @@
 // Game shell: settings, menus, fixed-step loop, cameras and scene drawing.
 const QUALITY={
   low:{dpr:0.8,maxPx:0.9e6,near:5500,view:18000,clouds:45,puffs:4,trees:false,shadow:false,sea:0.0,fog:5.2e-5},
-  medium:{dpr:1.25,maxPx:1.6e6,near:8000,view:30000,clouds:100,puffs:6,trees:true,shadow:true,sea:1,fog:3.8e-5},
-  high:{dpr:2,maxPx:3.2e6,near:12000,view:48000,clouds:150,puffs:9,trees:true,shadow:true,sea:1,fog:3.1e-5}
+  medium:{dpr:1.25,maxPx:1.6e6,near:8000,view:30000,clouds:95,puffs:4,trees:true,shadow:true,sea:1,fog:3.8e-5},
+  high:{dpr:2,maxPx:3.2e6,near:12000,view:48000,clouds:140,puffs:6,trees:true,shadow:true,sea:1,fog:3.1e-5}
 };
+// Project Skyline: ambiente como keyframes de horário/clima. Cada preset
+// carrega, além da luz, os parâmetros de céu/nuvem que o shader consome
+// (cobertura, tinta do cirrus, estrelas, chuva) — missão pode declarar o
+// seu ambiente e a preferência do jogador é restaurada ao sair.
 const ENV={
-  day:{sun:V.norm([0.45,0.7,0.35]),sunCol:[0.92,0.86,0.76],sky:[0.42,0.52,0.66],ground:[0.22,0.2,0.17],fog:[0.66,0.76,0.87],zenith:[0.13,0.33,0.68]},
-  golden:{sun:V.norm([-0.8,0.2,-0.35]),sunCol:[1.15,0.68,0.36],sky:[0.36,0.36,0.52],ground:[0.2,0.14,0.11],fog:[0.86,0.6,0.46],zenith:[0.17,0.24,0.5]},
-  overcast:{sun:V.norm([0.2,0.8,0.2]),sunCol:[0.34,0.35,0.38],sky:[0.62,0.66,0.72],ground:[0.26,0.26,0.27],fog:[0.62,0.66,0.7],zenith:[0.38,0.44,0.52]},
-  // Operação Final: night ops — moonlight, dark sea, emissive airfield /
-  // lighthouse / defence-site lamps carry the scene.
-  night:{sun:V.norm([-0.35,0.55,-0.4]),sunCol:[0.16,0.2,0.3],sky:[0.05,0.08,0.14],ground:[0.02,0.03,0.04],fog:[0.03,0.05,0.09],zenith:[0.01,0.02,0.06]}
+  dawn:{label:'Amanhecer',sun:V.norm([0.85,0.14,-0.3]),sunCol:[1.1,0.62,0.38],sky:[0.34,0.38,0.55],ground:[0.18,0.15,0.13],fog:[0.78,0.62,0.55],zenith:[0.14,0.26,0.55],fogMul:1.25,cloudCover:0.45,cloudTint:[1.05,0.78,0.66],starAmt:0.15,rain:0},
+  day:{label:'Meio-dia',sun:V.norm([0.45,0.7,0.35]),sunCol:[0.92,0.86,0.76],sky:[0.42,0.52,0.66],ground:[0.22,0.2,0.17],fog:[0.66,0.76,0.87],zenith:[0.13,0.33,0.68],fogMul:1,cloudCover:0.4,cloudTint:[1,0.99,0.97],starAmt:0,rain:0},
+  golden:{label:'Pôr do sol',sun:V.norm([-0.8,0.2,-0.35]),sunCol:[1.15,0.68,0.36],sky:[0.36,0.36,0.52],ground:[0.2,0.14,0.11],fog:[0.86,0.6,0.46],zenith:[0.17,0.24,0.5],fogMul:1.1,cloudCover:0.5,cloudTint:[1.08,0.72,0.52],starAmt:0.05,rain:0},
+  dusk:{label:'Crepúsculo',sun:V.norm([-0.85,0.05,-0.3]),sunCol:[0.75,0.38,0.28],sky:[0.16,0.2,0.36],ground:[0.08,0.07,0.08],fog:[0.42,0.34,0.42],zenith:[0.05,0.1,0.3],fogMul:1.3,cloudCover:0.5,cloudTint:[0.72,0.5,0.52],starAmt:0.55,rain:0},
+  overcast:{label:'Nublado',sun:V.norm([0.2,0.8,0.2]),sunCol:[0.34,0.35,0.38],sky:[0.62,0.66,0.72],ground:[0.26,0.26,0.27],fog:[0.62,0.66,0.7],zenith:[0.38,0.44,0.52],fogMul:1.6,cloudCover:0.92,cloudTint:[0.72,0.75,0.8],starAmt:0,rain:0},
+  storm:{label:'Tempestade',sun:V.norm([0.25,0.65,0.2]),sunCol:[0.22,0.24,0.28],sky:[0.36,0.4,0.46],ground:[0.14,0.15,0.15],fog:[0.4,0.45,0.5],zenith:[0.2,0.26,0.34],fogMul:2.6,cloudCover:1,cloudTint:[0.42,0.46,0.52],starAmt:0,rain:1},
+  night:{label:'Noite',sun:V.norm([-0.35,0.55,-0.4]),sunCol:[0.16,0.2,0.3],sky:[0.05,0.08,0.14],ground:[0.02,0.03,0.04],fog:[0.03,0.05,0.09],zenith:[0.01,0.02,0.06],fogMul:1.2,cloudCover:0.35,cloudTint:[0.16,0.2,0.3],starAmt:1,rain:0}
 };
+function envFor(time,q){
+  const e=ENV[time]||ENV.day;
+  return Object.assign({},e,{fogDen:(q?q.fog:3.8e-5)*(e.fogMul||1),flash:0});
+}
+// Skyline adaptativo: escada de alavancas com histerese. Lógica pura e
+// testável: recebe tempos de quadro reais (sem clamp que esconda hitch),
+// desce um nível após pressão sustentada, sobe só após folga longa —
+// nunca oscila a cada segundo. Nível persiste por qualidade (memória do
+// aparelho) e a próxima sortie começa nele.
+const ADAPT_LADDER=[
+  {scale:1,trees:true,puffMul:1,particleCap:500,perfCap:5},
+  {scale:0.88,trees:true,puffMul:0.8,particleCap:500,perfCap:5},
+  {scale:0.76,trees:false,puffMul:0.6,particleCap:380,perfCap:4},
+  {scale:0.65,trees:false,puffMul:0.45,particleCap:260,perfCap:4},
+  {scale:0.55,trees:false,puffMul:0.35,particleCap:180,perfCap:3}
+];
+function adaptStep(st,frameMs,dt,targetFps){
+  const budget=1000/(targetFps||60);
+  st.ema=st.ema==null?frameMs:st.ema+(frameMs-st.ema)*0.06;
+  if(frameMs>st.p95)st.p95+=(frameMs-st.p95)*0.2;else st.p95+=(frameMs-st.p95)*0.02;
+  st.cool=Math.max(0,(st.cool||0)-dt);
+  if(st.p95>budget*1.45&&st.ema>budget*1.25){
+    st.bad=(st.bad||0)+dt;st.good=0;
+    if(st.bad>2.5&&st.cool<=0&&st.level<ADAPT_LADDER.length-1){
+      st.level++;st.bad=0;st.cool=4;st.p95=budget;return 'down';
+    }
+  }else if(st.ema<budget*0.82&&st.p95<budget*1.1){
+    st.good=(st.good||0)+dt;st.bad=0;
+    if(st.good>9&&st.cool<=0&&st.level>0){
+      st.level--;st.good=0;st.cool=6;return 'up';
+    }
+  }else{st.bad=Math.max(0,(st.bad||0)-dt*0.5);st.good=0;}
+  return null;
+}
 const $=id=>document.getElementById(id);
 const SAVE_KEY='mac-settings-v2';
 // Cycle 3-2 stage A — particle budget by category (audit: measurement and
@@ -45,6 +84,8 @@ function particleCaps(totalCap,out){
 // before (0 while ok above 0.8, ~0.39 at the damaged/critical boundary,
 // ~0.72 at failed, cap 0.85). Extracted pure so tests can pin the levels;
 // the shader turns this amount into localised coverage.
+const PAINT_CAMO={padrao:0.55,deserto:0.7,oceano:0.65,noturno:0.35,aurora:0.3};
+const PAINT_CAMO_COL={padrao:[0.32,0.38,0.42],deserto:[0.62,0.48,0.3],oceano:[0.16,0.3,0.44],noturno:[0.1,0.11,0.14],aurora:[0.55,0.36,0.16]};
 function charAmount(health){return clamp((0.8-health)*1.1,0,0.85);}
 // Integrated damage: visual pose of control surfaces. A damaged surface
 // deflects less, sags under its own weight and flutters at speed; a failed
@@ -188,7 +229,7 @@ class Game{
     this.settings={aircraft:'kestrel',quality:mobile?'medium':'high',time:'day',turbulence:'light',
       assistLevel:mobile?'high':'low',assist:true,sensitivity:1,faults:false,invert:false,
       master:0.8,engine:0.8,warn:0.7,touch:mobile,start:'runway',mode:'free',mission:'intercept',difficulty:'normal',
-      deadzone:0.045,vibration:'light',shake:1,reduceFlash:false,paint:'padrao'};
+      deadzone:0.045,vibration:'light',shake:1,reduceFlash:false,paint:'padrao',fpsTarget:60,hudScale:1,camRoll:0.65};
     try{
       const saved=JSON.parse(localStorage.getItem(SAVE_KEY)||localStorage.getItem('mac-settings-v1')||'{}');
       if(saved&&typeof saved==='object')Object.assign(this.settings,saved);
@@ -225,9 +266,11 @@ class Game{
     this.missileQueued=false;this.resultTimer=0;
     // Operação Final profile v2 (same storage key; legacy saves migrate,
     // corrupt saves sanitise — see js/progress.js).
-    let rawProgress=null;
-    try{rawProgress=JSON.parse(localStorage.getItem('mac-progress-v1')||'null');}catch(_){}
-    this.progress=sanitizeProfile(rawProgress,MISSIONS.map(m=>m.id));
+    const loaded=typeof loadProfileFrom==='function'
+      ?loadProfileFrom(localStorage,MISSIONS.map(m=>m.id))
+      :{profile:sanitizeProfile(null,MISSIONS.map(m=>m.id)),diagnostic:null};
+    this.progress=loaded.profile;
+    this._progressDiagnostic=loaded.diagnostic&&loaded.diagnostic.message;
     this._sortieRecorded=true;this.tutorial=false;
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
@@ -272,6 +315,9 @@ class Game{
     s.vibration=pick(s.vibration,['off','light','strong'],'light');
     s.shake=num(s.shake,0,1.5,1);
     s.paint=PAINTS.some(pt=>pt.id===s.paint)?s.paint:'padrao';
+    s.fpsTarget=+s.fpsTarget===30?30:60;
+    s.hudScale=num(s.hudScale,0.85,1.15,1);
+    s.camRoll=num(s.camRoll,0,1,0.65);
   }
   model(){return this.modelFor(this.settings.aircraft);}
   modelFor(k){return this.models[k]||(this.models[k]=buildAircraft(this.R,AIRCRAFT[k]||AIRCRAFT.kestrel));}
@@ -280,12 +326,12 @@ class Game{
   applySettings(){
     const s=this.settings;
     this.q=QUALITY[s.quality]||QUALITY.medium;
-    this.env=Object.assign({},ENV[s.time]||ENV.day,{fogDen:this.q.fog*(s.time==='overcast'?1.5:1)});
+    this.env=envFor(this._envOverride||s.time,this.q);
     this.sound.master=s.master;this.sound.engineVol=s.engine;this.sound.warnVol=s.warn;
     this.input.invert=s.invert;
     this.input.sensitivity=clamp(+s.sensitivity||1,0.5,1.5);
     this.input.deadzone=clamp(+s.deadzone==null?0.045:+s.deadzone,0,0.2);
-    if(this.hud)this.hud.reduceFlash=!!s.reduceFlash;
+    if(this.hud){this.hud.reduceFlash=!!s.reduceFlash;this.hud.scale=s.hudScale||1;}
     // Legacy flag kept in sync for physics G/stall limiter
     s.assist=s.assistLevel!=='off';
     this.assist.setLevel(s.assistLevel||'low');
@@ -297,7 +343,11 @@ class Game{
     let d=Math.min(window.devicePixelRatio||1,this.q.dpr)*this.scale;
     d=Math.min(d,Math.sqrt(this.q.maxPx/(w*h)));
     this.canvas.width=Math.max(2,Math.round(w*d));this.canvas.height=Math.max(2,Math.round(h*d));
-    this.hud.resize(w,h);
+    // Skyline: HUD entra no mesmo orçamento do GL (era DPR 2 fixo, fora do
+    // adaptativo — suspeito nº 1 dos 60 FPS). Piso de legibilidade 1,0 e
+    // teto 1,5: em 780x360 cai de ~1,12 Mpx para ~0,44-0,63 Mpx/frame.
+    const hudDpr=clamp(Math.min(window.devicePixelRatio||1,Math.max(1,d*1.2)),1,1.5);
+    this.hud.resize(w,h,hudDpr);
     document.body.classList.toggle('portrait',h>w);
   }
   // ---------- UI ----------
@@ -390,7 +440,7 @@ class Game{
       if(el.type==='checkbox')el.checked=!!this.settings[k];else el.value=this.settings[k];
       el.addEventListener('input',()=>{
         this.settings[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;
-        this.applySettings();if(k==='quality'){this.scale=1;this.slow=0;this.particleCap=500;if(this.combat)this.combat.perfCap=5;this.resize();}
+        this.applySettings();if(k==='quality'){this.adaptState=null;this.applyAdaptLevel(true);}
       });
     }
   }
@@ -445,7 +495,12 @@ class Game{
     if(info)info.textContent=((m.desc||'').split('. ')[0]||'').replace(/\.*$/,'')+'.';
     this.renderPilotLine();
   }
-  saveProgress(){try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}}
+  saveProgress(){
+    if(typeof saveProfileTo==='function'){
+      const r=saveProfileTo(localStorage,this.progress,MISSIONS.map(m=>m.id));
+      if(!r.ok&&!this._saveWarned){this._saveWarned=true;this.toast(r.message,4,2);}
+    }else try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}
+  }
   renderPilotLine(){
     const el=$('pilotLine');if(!el)return;
     const r=rankOf(this.progress.totalScore);
@@ -476,11 +531,12 @@ class Game{
     // Cinematic briefing: short description + essential objective up
     // front; everything else waits behind DETALHES (btnBriefDetails).
     $('briefingBody').innerHTML=
-      `<div class="brief-desc">${m.desc||m.briefing}</div>`+
+      `<div class="brief-desc">${m.briefing||m.desc}</div>`+
       `<div class="brief-objective">Objetivo: neutralizar ${m.kills} hostis`+
       (m.type==='patrol'?' e passar pelos '+m.waypoints+' pontos de patrulha':'')+
       (m.time?' · '+Math.floor(m.time/60)+' min':'')+`</div>`+
       `<div id="briefDetails" class="brief-details" hidden>`+
+      `<div>Ambiente: ${(ENV[m.env]||ENV[this.settings.time]||ENV.day).label||'—'} · Aeronave: ${this.def().name||this.settings.aircraft}</div>`+
       `<div>Dificuldade ${diff.label} · ${m.waves} onda${m.waves>1?'s':''}`+
       (m.time?` · tempo limite ${Math.floor(m.time/60)} min`:' · sem tempo limite')+`</div>`+
       `<div><b>Objetivos secundários</b> (melhoram a nota):<br>${sec}</div>`+
@@ -549,6 +605,9 @@ class Game{
     if(idx<0){this.toast('Missão desconhecida',2.5);return;}
     if(idx>=this.progress.unlocked){this.toast('Missão bloqueada — complete a anterior',2.5);return;}
     this.settings.mission=id;this.settings.mode='mission';this.save();
+    const m=MISSIONS[idx];
+    this._envOverride=m&&m.env&&ENV[m.env]?m.env:null;
+    this.applySettings();
     this.startFlight('air',id);
   }
   startTutorial(){
@@ -558,7 +617,7 @@ class Game{
   }
   startFlight(where,missionId){
     if(!missionId&&where!=='air')this.tutorial=false;
-    this._sortieRecorded=false;this._flightSeconds=0;
+    this._sortieRecorded=false;this._flightSeconds=0;this._landedCritical=false;
     this.combat.flareMax=this.def().flares||24;
     this.settings.start=where;this.save();
     this.flight=new Flight(this.def(),this.world,this.settings);this.flight.reset(where);
@@ -568,14 +627,17 @@ class Game{
       this.flight.q=Q.euler(0,0,0);this.flight.throttle=0.8;
       this.flight.prev={pos:this.flight.pos.slice(),q:this.flight.q.slice()};
       this.combat.startMission(missionId,this.settings.difficulty,this.flight);
-    }else this.combat.startFree();
+      if(this.combat.missionEnv){const fe=this.combat.missionEnv();
+        if(fe&&ENV[fe]){this._envOverride=fe;this.applySettings();}}
+    }else{this.combat.startFree();
+      if(this._envOverride){this._envOverride=null;this.applySettings();}}
     this.missileQueued=false;this.flareQueued=false;this.resultTimer=0;
     // Shell-side per-run state: assist smoothing, particle emitters, camera
     // lag and warning beeps must not leak from the previous flight.
     this.assist.reset();this.emitAcc={};this.smokeAcc=0;this.contrailTick=false;
     this.camVel=null;this._prevIas=undefined;
     if(this.sound){this.sound._prevRpm=null;this.sound.resetWarnings();}
-    this.scale=1;this.slow=0;this.particleCap=500;if(this.combat)this.combat.perfCap=5;this.resize();
+    this.applyAdaptLevel(false);this.resize();
     this.input.release();this.input.setThrottle(missionId?0.8:where==='air'?0.7:0);
     this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;
     this.particles=[];this.debris=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
@@ -619,13 +681,14 @@ class Game{
       mission:null,win:false,score:0,kills:0,neutralized:0,shots:0,
       cannonHits:0,missiles:0,time:this._flightSeconds||0,
       aircraft:this.settings.aircraft,difficulty:this.settings.difficulty,
-      tutorial:!!tutorialDone,died:this.flight.crashed},MISSIONS.map(m=>m.id));
+      tutorial:!!tutorialDone,landedCritical:!!this._landedCritical,died:this.flight.crashed},MISSIONS.map(m=>m.id));
     this.saveProgress();this.renderPilotLine();
     for(const a of res.newAchievements)this.toast('Conquista: '+a.name,4);
   }
   pause(){if(this.state!=='flying')return;this.state='paused';this.missileQueued=false;this.input.release();this.show('pause');}
   resume(){this.state='flying';this.last=performance.now();this.acc=0;this.sound.start();this.show(null);if(document.activeElement)document.activeElement.blur();}
   toMenu(){
+    if(this._envOverride){this._envOverride=null;this.applySettings();}
     if(!this.combat.mission&&this.state!=='menu')this.recordFreeSortie(false);
     this.tutorial=false;
     this.state='menu';this.input.release();this.combat.startFree();
@@ -650,27 +713,39 @@ class Game{
     else if(a==='help'){this.pause();this.show('controls');}
     else if(a==='secondary')this.missileQueued=true;
     else if(a==='flare')this.flareQueued=true;
-    else if(a==='target'){
+    else if(a==='padlock'){
+      if(this.input.togglePadlock)this.toast(this.input.togglePadlock()?
+        'Padlock ligado (só câmera; trava no nariz)':'Padlock desligado',1.5);
+    }else if(a==='target'){
       const e=this.combat.cycleTarget(f);
-      if(e)this.toast('Alvo: '+(e.type==='vanta'?'AV-31':'AV-16')+' · '+
+      if(e)this.toast('Alvo: '+(e.callsign||(e.type==='vanta'?'AV-31':'AV-16'))+' · '+
         Math.round(V.len(V.sub(e.flight.pos,f.pos))/100)/10+' km',1.6);
     }
   }
   /** Particle burst helper honouring the stage A budget categories. */
-  burst(pos,count,col,speed,life,size,cat,prio,up){
+  burst(pos,count,col,speed,life,size,cat,prio,up,kind){
     for(let i=0;i<count;i++){
       const a=Math.random()*Math.PI*2,b=Math.random()*Math.PI-Math.PI/2;
       const v=[Math.cos(a)*Math.cos(b),Math.sin(b)+(up||0),Math.sin(a)*Math.cos(b)];
-      this.particles.push(obtainParticle(cat||'damage',prio==null?2:prio,pos.slice(),
+      const p=obtainParticle(cat||'damage',prio==null?2:prio,pos.slice(),
         V.mul(v,speed*(0.35+Math.random()*0.85)),
-        life*(0.5+Math.random()*0.8),size,size*1.6,col));
+        life*(0.5+Math.random()*0.8),size,size*1.6,col);
+      p.kind=kind||0;p.drag=kind===3?2.2:0.6;p.grav=kind===1?-1.5:0;
+      this.particles.push(p);
     }
     enforceParticleBudget(this.particles,this.particleCap);
   }
   explosionFx(pos,big){
-    this.burst(pos,big?54:24,[1,0.5,0.1,0.95],big?46:30,big?1.1:0.7,big?2.4:1.4,'damage',2,0.25);
-    this.burst(pos,big?26:12,[0.12,0.12,0.13,0.62],big?20:13,3.2,2.2,'damage',1,0.7);
-    this.burst(pos,big?22:10,[1,0.85,0.35,0.95],big?70:48,0.45,0.3,'damage',2,0);
+    // Skyline: explosão cinematográfica realocada dentro do orçamento —
+    // ~55 partículas com papéis (bola de fogo, chamas, fumaça, faíscas,
+    // anel) em vez de 102 iguais; reserva de dano 260 intacta.
+    const n=big?1:0.55;
+    this.burst(pos,Math.round(6*n),[1,0.62,0.18,0.95],16,0.55,big?5.2:3.2,'damage',2,0.15,0);
+    this.burst(pos,Math.round(18*n),[1,0.45,0.08,0.95],big?42:28,big?1.0:0.65,big?2.2:1.3,'damage',2,0.25,0);
+    this.burst(pos,Math.round(14*n),[0.1,0.1,0.11,0.6],big?17:11,3.4,2.4,'damage',1,0.85,1);
+    this.burst(pos,Math.round(14*n),[1,0.85,0.35,0.95],big?78:52,0.5,0.28,'damage',2,0,2);
+    this.burst(pos,Math.round(3*n),[1,0.8,0.55,0.5],big?9:6,0.7,big?7:4.5,'damage',2,0,3);
+    this._flashLight={pos:pos.slice(),t:0.25};
     const d=V.len(V.sub(pos,this.flight.pos));
     if(this.sound.explosion)this.sound.explosion(clamp(1.15-d/2600,0.08,1));
     if(d<420)this.flash();
@@ -679,12 +754,12 @@ class Game{
     for(const ev of this.combat.events.splice(0)){
       const d=ev.data||{};
       if(ev.type==='shot'){
-        if(this.sound.cannon){
-          const dist=d.owner==='player'?0:V.len(V.sub(d.owner.flight.pos,this.flight.pos));
-          this.sound.cannon(d.owner!=='player',clamp(1.2-dist/2400,0.05,1));
-        }
+        if(d.owner!=='player'&&this.sound.cannonAt)
+          this.sound.cannonAt(true,d.owner.flight.pos,d.owner.flight.vel);
+        else if(this.sound.cannon)this.sound.cannon(false,1);
       }else if(ev.type==='missileLaunch'){
-        if(this.sound.missile)this.sound.missile();
+        if(this.sound.missile)this.sound.missile(
+          d.missile&&this.sound.spatialFor?this.sound.spatialFor(d.missile.pos,d.missile.vel):undefined);
         this.toast(d.owner==='player'?'Míssil lançado!':'Míssil inimigo lançado!',2);
       }else if(ev.type==='missileDenied'){
         this.toast(d.reason==='ammo'?'Sem mísseis':d.reason==='lock'?
@@ -736,7 +811,7 @@ class Game{
         this.toast(d.text,4);
         if(this.sound.radio)this.sound.radio();
       }else if(ev.type==='flare'){
-        if(this.sound.flare)this.sound.flare();
+        if(this.sound.flare)this.sound.flare(this.sound.spatialFor?this.sound.spatialFor(d.pos):undefined);
         this.burst(d.pos,10,[1,0.8,0.35,0.95],16,0.9,0.5,'damage',2,-0.4);
         this.toast(d.decoyed?'Sinalizador lançado — míssil enganado!':
           'Sinalizador lançado ('+d.left+' restantes)',1.8);
@@ -745,6 +820,11 @@ class Game{
         if(this.sound.objective)this.sound.objective();
       }else if(ev.type==='flareDenied'){
         this.toast('Sem sinalizadores',1.8);this.sound.beep(220,0.08,0.4,'square');
+      }else if(ev.type==='gate'){this.toast('Ponto de reconhecimento registrado',2.5);
+        if(this.sound.objective)this.sound.objective();this.renderMission();
+      }else if(ev.type==='gateHint'){this.toast(d.text||'Ajuste altitude/velocidade para o ponto',2.5);
+      }else if(ev.type==='rtb'){this.toast('Retorne à base: pouse e pare na pista',4,1);
+      }else if(ev.type==='lineWarning'){this.toast('Hostil perto da linha de interceptação!',3,2);
       }else if(ev.type==='missionEnd'){
         this.resultTimer=2.2; // recording happens once, in showResult
       }
@@ -764,9 +844,9 @@ class Game{
         time:sum.time,integrity:sum.integrity,parTime:sum.parTime,
         secondaryDone:sum.secondaryDone,secondaryTotal:sum.secondaryTotal,
         aircraft:this.settings.aircraft,difficulty:c.difficulty,
+        flaresUsed:sum.flaresUsed,flaresEffective:sum.flaresEffective,
+        landedCritical:!!this._landedCritical,bestStreak:sum.bestStreak||0,
         died:this.flight.crashed},MISSIONS.map(m=>m.id));
-      this.progress.stats.flaresUsed+=sum.flaresUsed;
-      this.progress.stats.flaresEffective+=sum.flaresEffective;
       this.saveProgress();this.renderPaints();this.renderPilotLine();
     }
     const title=$('resultTitle');
@@ -790,7 +870,10 @@ class Game{
       `<div class="result-score">Pontos: <b>${sum.score}</b>`+
       ` · Neutralizados ${sum.kills+(sum.neutralized||0)}/${c.mission.kills}</div>`+
       (rewards?`<div class="result-rewards">${rewards}</div>`:'')+
-      (secLines?`<div class="result-secondary"><div>Objetivos secundários</div>${secLines}</div>`:'');
+      (secLines?`<div class="result-secondary"><div>Objetivos secundários</div>${secLines}</div>`:'')+
+      ((sum.timeline&&sum.timeline.length)?`<div class="result-secondary"><div>Registro da sortida</div>`+
+        sum.timeline.map(x=>`<div>${Math.floor(x.t/60)}:${String(Math.floor(x.t%60)).padStart(2,'0')} · ${x.label}</div>`).join('')+'</div>':'')+
+      (!win?`<div class="result-reason">Dica: use sinalizadores (J) contra míssil travado e quebre na perpendicular para o notch.</div>`:'');
     $('btnNextMission').hidden=!win||idx>=MISSIONS.length-1;
     this.show('result');
   }
@@ -799,7 +882,13 @@ class Game{
     if(v==='off'||!navigator.vibrate)return;
     try{navigator.vibrate(v==='strong'?ms*2:ms);}catch(_){}
   }
-  toast(msg,secs=3){const t=$('toast');t.textContent=msg;t.classList.add('show');this.toastTimer=secs;}
+  toast(msg,secs=3,prio=0){
+    // Skyline: fila curta com prioridade — rádio, objetivo e conquista não
+    // se sobrescrevem mais; perigo (prio 2) fura a fila, o resto espera.
+    this._toastQ=this._toastQ||[];
+    if(this.toastTimer>0&&prio<2&&this._toastQ.length<3){this._toastQ.push({msg,secs,prio});return;}
+    const t=$('toast');t.textContent=msg;t.classList.add('show');this.toastTimer=secs;
+  }
   // ---------- simulation ----------
   warnings(f){
     const g=this.world.height(f.pos[0],f.pos[2]),agl=f.pos[1]-Math.max(0,g);
@@ -1034,6 +1123,8 @@ class Game{
     for(let r=0;r<this.particles.length;r++){
       const p=this.particles[r];
       p.life-=dt;p.size=Math.max(0.05,p.size+p.grow*dt);
+      if(p.drag){const k=Math.exp(-p.drag*dt);p.vel[0]*=k;p.vel[1]*=k;p.vel[2]*=k;}
+      if(p.grav)p.vel[1]-=p.grav*dt;
       p.p[0]+=p.vel[0]*dt;p.p[1]+=p.vel[1]*dt;p.p[2]+=p.vel[2]*dt;
       if(p.life>0)this.particles[w++]=p;else releaseParticle(p);
     }
@@ -1062,20 +1153,28 @@ class Game{
       // Chase: lagged follow, banks with aircraft, mild acceleration push
       const chaseSpeed=f.onGround?3.4:clamp(5.2+f.ias/300,5.2,8.6); // tighter follow, less swim
       this.chaseQ=Q.slerp(this.chaseQ,q,1-Math.exp(-dt*chaseSpeed));
+      // Skyline câmera 2.0: segue heading/pitch completos e só uma fração
+      // do roll (settings.camRoll) — horizonte parcialmente estável em
+      // rolamento contínuo, sem tocar na física nem na assistência.
+      {
+        const e=Q.toEuler(this.chaseQ),keep=this.settings.camRoll==null?0.65:this.settings.camRoll;
+        this.chaseQ=Q.euler(e.psi,e.theta,e.phi*keep);
+      }
       const orbit=Q.mul(Q.axis([0,1,0],look.yaw),Q.axis([1,0,0],look.pitch));
       const base=Q.mul(this.chaseQ,orbit);
       const speedFactor=1+clamp(f.ias/1400,0,0.35);
       const gPull=clamp((f.G-1)*0.35,-0.6,1.2);
       const dist=(d.twin?22:18.5)*look.zoom*speedFactor;
       // lag camera offset slightly opposite to velocity for speed sensation
-      const desired=[0,dist*(0.18+gPull*0.04),dist];
+      const accel=dt>0?(f.ias-(this._prevIas==null?f.ias:this._prevIas))/dt:0;
+      const desired=[0,dist*(0.18+gPull*0.04),dist+clamp(accel*0.06,-2.5,3.5)];
       this.camVel=this.camVel||desired.slice();
       for(let i=0;i<3;i++)this.camVel[i]+=(desired[i]-this.camVel[i])*(1-Math.exp(-dt*7));
       off=Q.rot(base,this.camVel);
       const target=Q.rot(base,[0,1.6+gPull*0.3,-5.5]);
       rot=Q.look(V.sub(target,off),Q.rot(base,[0,1,0]));
       // Speed FOV: wider with IAS plus an afterburner/acceleration kick.
-      const accelKick=clamp((f.ias-(this._prevIas||f.ias))*0.12,0,4);
+      const accelKick=clamp(accel*0.05,0,4); // normalizado por dt: independente de fps
       fov=clamp((60+clamp(f.ias/52,0,16)+(f.boosting||f.spool>0.88?3.5:0)+accelKick)*look.zoom,44,84)*DEG;
     }else{
       // cinematic: fixed fly-by positions while airborne, slow orbit on the ground
@@ -1092,6 +1191,15 @@ class Game{
       }
       rot=Q.look(V.mul(off,-1),[0,1,0]);
       fov=clamp(2*Math.atan(16*look.zoom/Math.max(10,V.len(off))),10*DEG,55*DEG);
+    }
+    // Padlock: segurar olha o alvo selecionado — só a câmera; a trava do
+    // míssil continua no nariz (1,15 s intactos).
+    if(this.state==='flying'&&this.input.padlock&&this.input.padlock.active&&this.combat){
+      const tgt=this.combat.lockTarget||this.combat.selected;
+      if(tgt&&!tgt.dead){
+        const dir=V.sub(tgt.flight.pos,V.add(pos,off));
+        if(V.len(dir)>1)rot=Q.look(dir,Q.rot(q,[0,1,0]));
+      }
     }
     // smooth transition between views
     if(this.blend<1&&this.from){
@@ -1117,6 +1225,15 @@ class Game{
   drawAircraft(model,pos,q,cam,flat,flight,tint){
     const R=this.R,f=flight||this.flight;
     if(R.lit.u.uTint){const t=tint||[1,1,1];R.gl.uniform3f(R.lit.u.uTint,t[0],t[1],t[2]);}
+    // Skyline materiais: panel lines sempre; camuflagem real por pintura
+    // (inimigo mantém assinatura avermelhada via tint, sem camo).
+    if(R.lit.u.uPanel)R.gl.uniform1f(R.lit.u.uPanel,flat===1?0:1);
+    if(R.lit.u.uCamo){
+      const camo=tint?0:(PAINT_CAMO[this.settings.paint]||0);
+      R.gl.uniform1f(R.lit.u.uCamo,camo);
+      if(R.lit.u.uCamoCol&&camo){const c=PAINT_CAMO_COL[this.settings.paint]||[0.3,0.34,0.28];
+        R.gl.uniform3f(R.lit.u.uCamoCol,c[0],c[1],c[2]);}
+    }
     const rel=V.sub(pos,cam);
     const angles=surfaceAngles(f,this.time);
     for(const p of model.parts){
@@ -1148,6 +1265,8 @@ class Game{
     R.gl.uniform1f(R.lit.u.uChar,0);R.gl.uniform1f(R.lit.u.uCharSeed,0);if(R.lit.u.uWarpSeed)R.gl.uniform1f(R.lit.u.uWarpSeed,0);
     if(R.lit.u.uWarp)R.gl.uniform1f(R.lit.u.uWarp,0);
     if(R.lit.u.uTint)R.gl.uniform3f(R.lit.u.uTint,1,1,1);
+    if(R.lit.u.uPanel)R.gl.uniform1f(R.lit.u.uPanel,0);
+    if(R.lit.u.uCamo)R.gl.uniform1f(R.lit.u.uCamo,0);
   }
   drawEnemies(eye){
     const R=this.R,gl=R.gl;
@@ -1185,10 +1304,26 @@ class Game{
     const vp=M4.mul(M4.perspective(cam.fov,aspect,near,100000),view);
     gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);gl.clearColor(env.fog[0],env.fog[1],env.fog[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     const tan=[Math.tan(cam.fov/2)*aspect,Math.tan(cam.fov/2)];
-    R.drawSky(env,eye,basis,tan,this.time);
+    // Skyline: relâmpago como pulso de ambiente (gate reduceFlash) e
+    // whiteout suave dentro da nuvem — teto de densidade, leitura primeiro.
+    if(env.rain&&dt>0&&!this.settings.reduceFlash){
+      this._boltT=(this._boltT==null?4+Math.random()*7:this._boltT-dt);
+      if(this._boltT<=0){this._bolt=0.14;this._boltT=5+Math.random()*9;
+        if(this.sound.explosion)this.sound.explosion(0.25);}
+    }
+    this._bolt=Math.max(0,(this._bolt||0)-dt);
+    env.flash=this._bolt>0?0.85:0;
+    if(this._flashLight){this._flashLight.t-=dt;if(this._flashLight.t<=0)this._flashLight=null;}
     R.drawSea(env,eye,vp,this.time,Qy.sea);
     // terrain with distance detail and view-cone culling
     R.beginLit(env,eye,vp);
+    if(R.lit.u.uFlashCol){
+      const fl=this._flashLight;
+      if(fl){const rel=V.sub(fl.pos,eye);
+        if(R.lit.u.uFlashPos)R.gl.uniform3f(R.lit.u.uFlashPos,rel[0],rel[1],rel[2]);
+        R.gl.uniform3f(R.lit.u.uFlashCol,1.6,0.85,0.4);}
+      else R.gl.uniform3f(R.lit.u.uFlashCol,0,0,0);
+    }
     const world=M4.compose(Q.id(),V.mul(eye,-1));
     const cone=Math.atan(Math.hypot(tan[0],tan[1]));
     gl.uniform1f(R.lit.u.uDetail,1);
@@ -1198,6 +1333,7 @@ class Game{
       if(d>c.radius){const ang=Math.acos(clamp(V.dot(rel,basis.f)/d,-1,1));if(ang>cone+Math.asin(c.radius/d))continue;}
       const nearby=d-c.radius*0.6<Qy.near;
       R.draw(nearby?c.near:c.far,world);
+      R.draw(nearby?c.nearSkirt:c.farSkirt,world);
       if(nearby&&Qy.trees&&c.trees&&d<Qy.near*0.8)R.draw(c.trees,world);
     }
     // airfield surfaces are depth-offset to avoid flicker
@@ -1210,7 +1346,11 @@ class Game{
       const along=Math.max(1,f.pos[2]-(WORLD.runway.len/2-380));
       W.updatePapi(Math.atan2(f.pos[1]-WORLD.fieldY-f.def.gearHeight,along)/DEG);R.draw(W.papi,world);}
     if(Math.hypot(eye[0]+5200,eye[2]-2600)<30000)R.draw(W.town,world);
-    if(W.sites)R.draw(W.sites,world); // Operação Final landmarks
+    if(W.roads){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-1,-4);
+      R.draw(W.roads,world);gl.disable(gl.POLYGON_OFFSET_FILL);}
+    if(W.siteMeshes){for(const s of W.siteMeshes){
+      if(V.len(V.sub(s.center,eye))-s.radius<Qy.view)R.draw(s.mesh,world);}}
+    else if(W.sites)R.draw(W.sites,world); // Operação Final landmarks
     const model=this.model();
     // planar shadow on level ground
     const ground=W.height(pos[0],pos[2]),agl=pos[1]-ground;
@@ -1241,18 +1381,50 @@ class Game{
       R.draw(model.canopy,M4.compose(q,V.sub(pos,eye)));
       gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1f(R.lit.u.uAlpha,1);
     }
+    // Céu por último entre os opacos (depth 0,9999 já preparado): o
+    // overdraw fullscreen some onde terreno/aviões já cobriram o pixel.
+    R.drawSky(env,eye,basis,tan,this.time);
     // clouds, sorted far to near
     const puffs=this._puffs||(this._puffs=[]);puffs.length=0;
-    const tint=V.add(V.mul(env.sky,0.75),V.mul(env.sunCol,0.55));
-    for(let i=0;i<Qy.clouds;i++){
-      const c=W.clouds[i],rel=V.sub([c.p[0]+((this.time*14)%4000),c.p[1],c.p[2]],eye),d=V.len(rel);
+    const tint=env.cloudTint||V.add(V.mul(env.sky,0.75),V.mul(env.sunCol,0.55));
+    const cover=env.cloudCover==null?0.4:env.cloudCover;
+    const nClouds=Math.min(W.clouds.length,Math.round(Qy.clouds*(0.35+cover*1.15)));
+    let whiteout=0;
+    for(let i=0;i<nClouds;i++){
+      const c=W.clouds[i];
+      const drift=c.drift!=null?((this.time*(10+c.drift*8)+c.phase*4000)%8000)-4000:((this.time*14)%4000);
+      const rel=V.sub([c.p[0]+drift,c.p[1],c.p[2]],eye),d=V.len(rel);
+      if(d<c.size*0.9)whiteout=Math.max(whiteout,1-d/(c.size*0.9));
       if(d>Qy.view||(d>c.size*3&&V.dot(rel,basis.f)<-c.size*2))continue;
+      // silver lining: puff entre câmera e sol clareia a borda
+      const toSun=d>1?V.dot(V.mul(rel,1/d),env.sun):0;
+      const silver=1+Math.max(0,toSun)*0.35;
       for(let k=0;k<Qy.puffs;k++){const p=c.puffs[k],pr=V.add(rel,p.o),pd=V.len(pr);
-        const a=0.8*smooth(30,p.s*1.2,pd);
-        puffs.push({p:pr,s:p.s,flat:0.62,d:pd,c:[tint[0]*(0.82+p.l*0.3),tint[1]*(0.82+p.l*0.3),tint[2]*(0.84+p.l*0.3),a]});}
+        const a=(0.55+cover*0.4)*smooth(30,p.s*1.2,pd);
+        const shade=(0.62+p.l*0.55)*silver;
+        puffs.push({p:pr,s:p.s,flat:0.62,d:pd,c:[tint[0]*shade,tint[1]*shade,tint[2]*shade,a]});}
     }
+    // whiteout: neblina temporária na cor da nuvem, com teto
+    env.fogDen=envFor(this._envOverride||this.settings.time,Qy).fogDen*(1+whiteout*7);
     puffs.sort((a,b)=>b.d-a.d);
-    R.drawBills(puffs,env,eye,vp,basis,false,true);
+    R.billShade=0.85;R.drawBills(puffs,env,eye,vp,basis,false,true);R.billShade=0;
+    // Chuva: pool de gotas alongadas recicladas ao redor da câmera (1 draw),
+    // desligada na qualidade baixa; orientação por velocidade do avião.
+    if(env.rain&&this.settings.quality!=='low'&&this.state!=='menu'){
+      const rain=this._rain||(this._rain=[]);
+      const N=this.settings.quality==='high'?520:340;
+      while(rain.length<N)rain.push({o:[(Math.random()-0.5)*130,Math.random()*70-20,(Math.random()-0.5)*130]});
+      const drops=this._drops||(this._drops=[]);drops.length=0;
+      const fall=dt>0?dt:0.016;
+      for(const r of rain){
+        r.o[1]-=46*fall;r.o[0]-=f.vel[0]*fall*0.55;r.o[2]-=f.vel[2]*fall*0.55;
+        if(r.o[1]<-25)r.o[1]+=75;
+        if(r.o[0]>70)r.o[0]-=140;else if(r.o[0]<-70)r.o[0]+=140;
+        if(r.o[2]>70)r.o[2]-=140;else if(r.o[2]<-70)r.o[2]+=140;
+        drops.push({p:r.o,s:0.55,flat:3.2,c:[0.75,0.85,0.95,0.34]});
+      }
+      R.drawBills(drops,env,eye,vp,basis,false,false);
+    }
     // smoke, vapour, fire and afterburner glow
     const smoke=this._smoke||(this._smoke=[]),glow=this._glow||(this._glow=[]);
     smoke.length=0;glow.length=0;
@@ -1278,7 +1450,7 @@ class Game{
     }
     for(const p of this.particles){
       const k=p.life/p.max,fire=p.col[0]>0.9&&p.col[2]<0.3;
-      (fire?glow:smoke).push({p:V.sub(p.p,eye),s:p.size,c:[p.col[0],p.col[1],p.col[2],p.col[3]*k]});
+      (fire?glow:smoke).push({p:V.sub(p.p,eye),s:p.size,kind:p.kind||0,c:[p.col[0],p.col[1],p.col[2],p.col[3]*k]});
     }
     const ab=clamp((f.spool-0.85)/0.15,0,1)*(f.health.engine>0.45?1:0);
     if(!cam.cockpit&&this.state!=='menu'&&!f.crashed){
@@ -1340,21 +1512,36 @@ class Game{
         if(this.combat.lockState==='acquiring'&&this.sound.lockProgress)
         this.sound.lockProgress(this.combat.lockProgress);
       this.sound.warn(warn.pull?'pull':warn.stall?'stall':this.combat.threat>=2?'threat':f.fireLevel()>0.05?'fire':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
-        $('btnGear').classList.toggle('on',f.gearDown);$('btnAirbrake').classList.toggle('on',f.airbrake);
-        $('btnGear').setAttribute('aria-pressed',f.gearDown);
-        $('btnAirbrake').setAttribute('aria-pressed',!!f.airbrake);
-        const tg=$('btnTouchGear'),tb=$('btnTouchBrake');
-        if(tg){tg.classList.toggle('on',f.gearDown);tg.setAttribute('aria-pressed',f.gearDown);}
-        if(tb){tb.classList.toggle('on',!!f.airbrake);tb.setAttribute('aria-pressed',!!f.airbrake);}
-        const thrPct=Math.round(this.input.throttle*100);
-        const boostOn=!!f.boosting;
-        $('thrFill').style.height=thrPct+'%';
-        $('thrText').textContent=boostOn?'TURBO':thrPct+(this.input.throttle>0.85?' PC':'');
-        const bb=$('btnBoost');if(bb)bb.classList.toggle('on',boostOn);
-        this.adapt(dt);
+        // Skyline: DOM só quando muda (antes ~10 escritas/frame).
+        const domKey=(f.gearDown?1:0)+'|'+(f.airbrake?1:0)+'|'+
+          Math.round(this.input.throttle*100)+'|'+(f.boosting?1:0)+'|'+
+          (this.input.throttle>0.85?1:0);
+        if(domKey!==this._domKey){
+          this._domKey=domKey;
+          const setBtn=(id,on)=>{const el=$(id);if(el){el.classList.toggle('on',!!on);el.setAttribute('aria-pressed',!!on);}};
+          setBtn('btnGear',f.gearDown);setBtn('btnAirbrake',f.airbrake);
+          setBtn('btnTouchGear',f.gearDown);setBtn('btnTouchBrake',f.airbrake);
+          const thrPct=Math.round(this.input.throttle*100);
+          $('thrFill').style.height=thrPct+'%';
+          $('thrText').textContent=f.boosting?'TURBO':thrPct+(this.input.throttle>0.85?' PC':'');
+          const bb=$('btnBoost');if(bb)bb.classList.toggle('on',!!f.boosting);
+        }
+        this.adapt(rawMs>0&&rawMs<1000?rawMs:dt*1000,dt);
       }else this.hud.clear();
+      if(this.sound.setListener)this.sound.setListener(f.pos,f.vel,f.q);
+      if(this.input.updatePadlock){
+        const tgt=this.combat&&(this.combat.lockTarget||this.combat.selected);
+        if(this.input.padlock&&this.input.padlock.active&&tgt&&!tgt.dead){
+          const local=Q.rot(Q.conj(f.q),V.sub(tgt.flight.pos,f.pos));
+          this.input.updatePadlock(Math.atan2(-local[0],-local[2]),
+            Math.atan2(local[1],Math.hypot(local[0],local[2])));
+        }else this.input.updatePadlock(null,null);
+      }
       this.sound.update(f,this.cam.cockpit,this.state==='flying');
-      if(this.toastTimer>0){this.toastTimer-=dt;if(this.toastTimer<=0)$('toast').classList.remove('show');}
+      if(this.toastTimer>0){this.toastTimer-=dt;
+        if(this.toastTimer<=0){const nx=(this._toastQ||[]).shift();
+          if(nx){const t=$('toast');t.textContent=nx.msg;t.classList.add('show');this.toastTimer=nx.secs;}
+          else $('toast').classList.remove('show');}}
       if(this.perf.overlay){
         this.perf.overlayTimer-=dt;
         if(this.perf.overlayTimer<=0){
@@ -1362,7 +1549,8 @@ class Game{
           const c=countParticles(this.particles),caps=particleCaps(this.particleCap);
           this.perf.overlay.textContent=
             `FPS ${this.fps.toFixed(0)}  quadro ${this.perf.frameMs.toFixed(1)}ms  pior ${this.perf.worstShown.toFixed(1)}ms\n`+
-            `escala ${this.scale.toFixed(2)}  qualidade ${this.settings.quality}\n`+
+            `escala ${this.scale.toFixed(2)}  qualidade ${this.settings.quality}  nível adaptativo ${this.adaptState?this.adaptState.level:0}\n`+
+            (this.R.stats?`draws ${this.R.stats.frameDraws||0}  tris ${this.R.stats.frameTris||0}  bills ${this.R.stats.frameBills||0}\n`:'')+
             `inimigos ${this.combat.enemies.length} proj ${this.combat.projectiles.filter(x=>x.active).length} mísseis ${this.combat.missiles.filter(x=>x.active).length}\n`+
             `partículas ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
             `  dano ${c.damage}/${caps.damage}  vapor ${c.vapour}/${caps.vapour}  rastro ${c.contrail}/${caps.contrail}`;
@@ -1370,42 +1558,39 @@ class Game{
       }
     }catch(err){console.error(err);this.fatal('Erro no simulador: '+err.message);}
   }
-  // Adaptive performance: drop resolution, then trees/particles under sustained low FPS.
-  // Restores gradually when the frame rate recovers (mobile-friendly).
-  adapt(dt){
-    if(dt<=0)return;
-    this.fps+=(1/dt-this.fps)*0.04;
-    this.slow=this.fps<27?this.slow+dt:Math.max(0,this.slow-dt*0.5);
-    if(this.slow>4&&this.scale>0.55){
-      this.scale=Math.max(0.55,this.scale-0.12);
-      this.slow=0;this.resize();
-      // Secondary: disable trees and cut particle budget on struggling devices
-      if(this.scale<=0.7){
-        this.q={...this.q,trees:false,puffs:Math.min(this.q.puffs||4,3)};
-        this.particleCap=180;
-      }
-    }else if(this.fps>48&&this.slow<=0&&(this.scale<1||this.particleCap<500)){
-      // Cautious recovery (resize at most ~2x/s: reallocating the canvas
-      // every frame during recovery costs more than it saves).
-      this._adaptT=(this._adaptT||0)+dt;
-      if(this._adaptT<0.5&&this.scale<1)return;
-      this._adaptT=0;
-      this.scale=Math.min(1,this.scale+0.05);
-      this.resize();
-      if(this.scale>0.85){
-        const base=QUALITY[this.settings.quality]||QUALITY.medium;
-        this.q={...this.q,trees:base.trees,puffs:base.puffs};
-        this.particleCap=500;
-      }
+  // Skyline adaptativo: alvo configurável (60/30), métrica por tempo real
+  // de quadro, escada de alavancas com histerese (adaptStep) e memória do
+  // aparelho por qualidade — a sortie começa no nível alcançado, não do
+  // zero. Sem promessa de FPS: quem confirma é o S20 FE.
+  applyAdaptLevel(resize=true){
+    if(!this.adaptState){
+      let level=0;
+      try{const saved=JSON.parse(localStorage.getItem('mac-perf-v1')||'{}');
+        level=clamp(saved[this.settings.quality]|0,0,ADAPT_LADDER.length-1);}catch(_){}
+      this.adaptState={level,ema:null,p95:16.7,bad:0,good:0,cool:0};
     }
-    // Adaptive combat density: fewer simultaneous hostiles when the
-    // frame budget is struggling, full pressure when it recovers.
-    this.combat.perfCap=this.scale<=0.7?3:(this.fps<35?4:5);
-    if(this.particleCap&&this.particles.length>this.particleCap){
-      // Shed oldest non-damage particles first (stage A budget); the
-      // adaptive presets and thresholds above are unchanged.
+    const L=ADAPT_LADDER[this.adaptState.level];
+    const base=QUALITY[this.settings.quality]||QUALITY.medium;
+    this.scale=L.scale;
+    this.q=Object.assign({},base,{trees:base.trees&&L.trees,
+      puffs:Math.max(2,Math.round(base.puffs*L.puffMul))});
+    this.particleCap=L.particleCap;
+    if(this.combat)this.combat.perfCap=L.perfCap;
+    if(resize)this.resize();
+  }
+  adapt(frameMs,dt){
+    if(!(dt>0)||!(frameMs>0))return;
+    if(!this.adaptState)this.applyAdaptLevel(false);
+    const change=adaptStep(this.adaptState,frameMs,dt,this.settings.fpsTarget||60);
+    this.fps=1000/Math.max(1,this.adaptState.ema||frameMs);
+    if(change){
+      this.applyAdaptLevel(true);
+      try{const saved=JSON.parse(localStorage.getItem('mac-perf-v1')||'{}');
+        saved[this.settings.quality]=this.adaptState.level;
+        localStorage.setItem('mac-perf-v1',JSON.stringify(saved));}catch(_){}
+    }
+    if(this.particleCap&&this.particles.length>this.particleCap)
       enforceParticleBudget(this.particles,this.particleCap);
-    }
   }
 }
 

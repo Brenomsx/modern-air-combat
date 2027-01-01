@@ -24,7 +24,7 @@ class World{
     this.R=R;const n=WORLD.n,c=WORLD.cell,half=WORLD.half;
     this.h=new Float32Array(n*n);
     for(let j=0;j<n;j++)for(let i=0;i<n;i++)this.h[j*n+i]=rawHeight(i*c-half,j*c-half);
-    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildSites();this.buildClouds();
+    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildSites();this.buildRoads();this.buildClouds();
   }
   // Ground height exactly matching the drawn triangles
   height(x,z){
@@ -68,20 +68,23 @@ class World{
       for(let j=cj*K;j<=(cj+1)*K;j++)for(let i=ci*K;i<=(ci+1)*K;i++){const y=h[j*n+i];lo=Math.min(lo,y);hi=Math.max(hi,y);}
       if(hi<-2)continue; // fully under water
       const make=step=>{
-        const mb=new MeshBuilder();
+        const mb=new MeshBuilder(),sk=new MeshBuilder();
         const P=(i,j)=>[i*c-half,h[j*n+i],j*c-half];
         const vert=(i,j)=>mb.vert(P(i,j),nrm[j*n+i],col[j*n+i],[0,0]);
+        // Winding da superfície é CW visto de cima em todos os tris
+        // (validado headless) — só ela liga CULL_FACE seletivo; as saias
+        // têm winding misto e ficam em mesh separado, sem culling.
         for(let j=cj*K;j<(cj+1)*K;j+=step)for(let i=ci*K;i<(ci+1)*K;i+=step){
           vert(i,j);vert(i+step,j);vert(i+step,j+step);vert(i,j);vert(i+step,j+step);vert(i,j+step);
         }
-        // skirts hide seams between detail levels
         const skirt=(i0,j0,i1,j1)=>{const a=P(i0,j0),b=P(i1,j1),d=[0,-30*step,0],cl=col[j0*n+i0];
-          mb.quad(a,b,V.add(b,d),V.add(a,d),cl,[0,0],[0,1,0]);};
+          sk.quad(a,b,V.add(b,d),V.add(a,d),cl,[0,0],[0,1,0]);};
         for(let k=0;k<K;k+=step){
           skirt(ci*K+k,cj*K,ci*K+k+step,cj*K);skirt(ci*K+k,(cj+1)*K,ci*K+k+step,(cj+1)*K);
           skirt(ci*K,cj*K+k,ci*K,cj*K+k+step);skirt((ci+1)*K,cj*K+k,(ci+1)*K,cj*K+k+step);
         }
-        return mb;
+        const surf=this.R.mesh(mb);surf.cull='cw';
+        return {surf,skirt:this.R.mesh(sk)};
       };
       // trees only in the detailed mesh
       const near=make(1),trees=new MeshBuilder();
@@ -94,8 +97,10 @@ class World{
         for(let k=0;k<4;k++){const a=k*1.5708,b=a+1.5708,r=s*0.34;
           trees.tri([x+Math.cos(a)*r,y,z+Math.sin(a)*r],[x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x,y+s,z],g,[0,0],[Math.cos(a+0.78),0.4,Math.sin(a+0.78)]);}
       }
+      const far=make(4);
       this.chunks.push({center:[x0+size/2,(lo+hi)/2,z0+size/2],radius:Math.hypot(size*0.71,(hi-lo)/2+40),
-        near:this.R.mesh(near),far:this.R.mesh(make(4)),trees:trees.d.length?this.R.mesh(trees):null});
+        near:near.surf,nearSkirt:near.skirt,far:far.surf,farSkirt:far.skirt,
+        trees:trees.d.length?this.R.mesh(trees):null});
     }
   }
   buildAirfield(){
@@ -184,6 +189,11 @@ class World{
       const c=[[0.74,0.7,0.62],[0.6,0.62,0.66],[0.7,0.5,0.4],[0.82,0.82,0.8]][(r()*4)|0];
       t.box([x,gy+ht/2-2,z],[w,ht+4,d],c,[tall?0.6:0,0]);
       t.box([x,gy+ht+0.6,z],[w*1.05,1.2,d*1.05],tall?[0.25,0.27,0.3]:[0.45,0.2,0.15],[0,0]);
+      // Skyline vida noturna: janelas emissivas fundidas no mesmo mesh
+      // (de dia são pontos claros discretos; à noite a cidade acende).
+      if(r()>0.45)for(let wy=0;wy<Math.min(4,ht/9);wy++)for(let wx=0;wx<3;wx++)
+        if(r()>0.5)t.box([x-w/2+2+wx*(w-4)/2,gy+4+wy*8,z+d/2+0.15],[1.6,2.2,0.3],
+          [1,0.82,0.5],[0,0.85]);
       placed++;
     }
     this.town=this.R.mesh(t);
@@ -282,12 +292,45 @@ class World{
     if(this.papi)this.R.gl.deleteBuffer(this.papi.buf);
     this.papi=this.R.mesh(mb);
   }
+  buildRoads(){
+    // Skyline: estradas fundidas seguindo o heightfield (base->cidade->
+    // porto, base->pista avançada) — referência de escala e velocidade,
+    // 1 mesh só. Polygon offset no desenho evita z-fighting.
+    const mb=new MeshBuilder(),col=[0.16,0.16,0.17];
+    const road=(pts,width)=>{
+      for(let i=0;i<pts.length-1;i++){
+        const a=pts[i],b=pts[i+1],steps=Math.max(2,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/220));
+        for(let s=0;s<steps;s++){
+          const t0=s/steps,t1=(s+1)/steps;
+          const x0=a[0]+(b[0]-a[0])*t0,z0=a[1]+(b[1]-a[1])*t0;
+          const x1=a[0]+(b[0]-a[0])*t1,z1=a[1]+(b[1]-a[1])*t1;
+          const dx=x1-x0,dz=z1-z0,l=Math.hypot(dx,dz)||1,px=-dz/l*width/2,pz=dx/l*width/2;
+          const y0=Math.max(3,this.height(x0,z0))+0.6,y1=Math.max(3,this.height(x1,z1))+0.6;
+          mb.quad([x0-px,y0,z0-pz],[x0+px,y0,z0+pz],[x1+px,y1,z1+pz],[x1-px,y1,z1-pz],
+            col,[0,0],[0,1,0]);
+        }
+      }
+    };
+    road([[420,0],[-1600,900],[-3600,1900],[-5200,2600]],14);
+    road([[-5200,3000],[-5200,4300],[-5200,5100]],14);
+    road([[0,-1600],[-2400,-3400],[-5400,-5200],[-8200,-6400]],12);
+    road([[420,600],[2600,1200],[5200,-2000],[5200,-4400]],12);
+    this.roads=this.R.mesh(mb);
+  }
   buildClouds(){
+    // Skyline: dois estratos (cumulus baixo + camada média fina), deriva
+    // por nuvem com fase própria (wrap individual no shell) e puffs
+    // maiores — menos bills, mais volume aparente.
     const r=rng(9);this.clouds=[];
     for(let k=0;k<150;k++){
-      const cx=(r()-0.5)*52000,cz=(r()-0.5)*52000,cy=1500+r()*900,size=220+r()*420,puffs=[];
-      for(let i=0;i<9;i++){const dy=r();puffs.push({o:[(r()-0.5)*size*2.4,dy*size*0.45,(r()-0.5)*size*2.4],s:size*(0.45+r()*0.45),l:dy});}
-      this.clouds.push({p:[cx,cy,cz],size,puffs});
+      const high=k>=105;
+      const cx=(r()-0.5)*52000,cz=(r()-0.5)*52000;
+      const cy=high?3400+r()*1400:1400+r()*1000;
+      const size=(high?520:260)+r()*(high?700:460),puffs=[];
+      for(let i=0;i<9;i++){const dy=r();
+        puffs.push({o:[(r()-0.5)*size*2.6,dy*size*(high?0.16:0.5),(r()-0.5)*size*2.6],
+          s:size*(0.55+r()*0.55),l:dy});}
+      this.clouds.push({p:[cx,cy,cz],size,puffs,drift:r(),phase:r()});
     }
   }
 }

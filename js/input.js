@@ -15,6 +15,10 @@ class Input{
     this.fireHeld=false;
     this.kb={pitch:0,roll:0,yaw:0};
     this.look={yaw:0,pitch:0,zoom:1,dragging:false};
+    // Padlock (Skyline): state only — the shell feeds the target bearing
+    // via updatePadlock(); without a target the view locks to the nose.
+    this.padlock={active:false,yaw:0,pitch:0};
+    this._padStick=false;this._padRudder=false; // gamepad ownership flags
     this.invert=false;
     this.sensitivity=1;
     this.deadzone=0.045;  // combat feel: smaller deadzone, earlier bite
@@ -26,7 +30,8 @@ class Input{
     const codes={
       KeyC:'camera',KeyG:'gear',Space:'pause',Escape:'pause',
       KeyV:'airbrake',KeyR:'recenter',KeyH:'help',
-      KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target',KeyJ:'flare'
+      KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target',KeyJ:'flare',
+      KeyP:'padlock'
     };
     addEventListener('keydown',e=>{
       // Form fields keep their keys; a focused button only keeps Space/Enter
@@ -210,6 +215,34 @@ class Input{
   }
 
   setThrottle(v){this.throttle=clamp(v,0,1);}
+  /** Padlock on/off. Turning it off locks the view back to the nose. */
+  setPadlock(active){
+    this.padlock.active=!!active;
+    if(!this.padlock.active){
+      this.padlock.yaw=0;this.padlock.pitch=0;
+      this.look.yaw=0;this.look.pitch=0; // trava no nariz
+    }
+    return this.padlock.active;
+  }
+  togglePadlock(){return this.setPadlock(!this.padlock.active);}
+  /**
+   * Feed the bearing to the padlocked target (radians, same convention
+   * as look.yaw/pitch). Pass null when there is no target: the view
+   * returns to the nose instead of staying stuck on empty sky. The
+   * bearing is clamped to the camera limits the shell already uses.
+   */
+  updatePadlock(yaw,pitch){
+    if(!this.padlock.active)return this.padlock;
+    if(yaw==null||pitch==null||!Number.isFinite(yaw)||!Number.isFinite(pitch)){
+      this.padlock.yaw=0;this.padlock.pitch=0;
+    }else{
+      this.padlock.yaw=clamp(yaw,-2.6,2.6);
+      this.padlock.pitch=clamp(pitch,-1.15,1.15);
+    }
+    this.look.yaw=this.padlock.yaw;
+    this.look.pitch=this.padlock.pitch;
+    return this.padlock;
+  }
   release(){
     this.keys={};
     this.stick=[0,0];
@@ -224,6 +257,8 @@ class Input{
     if(this.dom.boost)this.dom.boost.classList.remove('on','pressed');
     if(this.dom.fire)this.dom.fire.classList.remove('on','pressed');
     this.look.dragging=false;
+    this.setPadlock(false);
+    this._padStick=false;this._padRudder=false;
     if(this._bindResets)for(const r of this._bindResets)r();
     if(this._lookPts)this._lookPts.clear();
     if(this._resetPinch)this._resetPinch();
@@ -253,19 +288,47 @@ class Input{
     }catch(_){pad=null;}
     this._padFire=false;this._padBoost=false;
     if(pad){
-      const dz=v=>Math.abs(v)<0.14?0:v;
-      const ax=dz(pad.axes[0]||0),ay=dz(pad.axes[1]||0);
-      if(ax||ay)this.stick=[ax,ay];
-      const lx=dz(pad.axes[2]||0),ly=dz(pad.axes[3]||0);
-      if(lx||ly){this.look.yaw-=lx*dt*2.2;this.look.pitch=clamp(this.look.pitch-ly*dt*1.6,-1.15,1.15);}
+      // Bugfix (5.3): the configured deadzone applies to the gamepad too
+      // (it was a hardcoded 0.14), with the same remap-past-deadzone the
+      // touch stick uses so full deflection still reaches full range.
+      const dz=clamp(Number.isFinite(this.deadzone)?this.deadzone:0.045,0,0.2);
+      const axial=v=>{
+        const a=Math.abs(v||0);
+        return a<dz?0:Math.sign(v)*(a-dz)/(1-dz);
+      };
+      let ax=pad.axes[0]||0,ay=pad.axes[1]||0;
+      const mag=Math.hypot(ax,ay);
+      if(mag<dz||mag===0){ax=0;ay=0;}
+      else{const sc=((Math.min(mag,1)-dz)/(1-dz))/mag;ax*=sc;ay*=sc;}
+      // Bugfix (5.3): stick/rudder used to stay stuck at the last value
+      // when centred/released, because they were only written while
+      // deflected. Ownership flags clear exactly what the pad set —
+      // a touch stick in use at the same time is never stomped.
+      if(ax||ay){this.stick=[ax,ay];this._padStick=true;}
+      else if(this._padStick){this.stick=[0,0];this._padStick=false;}
+      const lx=axial(pad.axes[2]),ly=axial(pad.axes[3]);
+      if((lx||ly)&&!this.padlock.active){
+        this.look.yaw-=lx*dt*2.2;
+        this.look.pitch=clamp(this.look.pitch-ly*dt*1.6,-1.15,1.15);
+      }
       const btn=i=>!!(pad.buttons[i]&&pad.buttons[i].pressed);
       this._padFire=btn(7);this._padBoost=btn(6);
-      if(btn(4))this.rudder=-1;else if(btn(5))this.rudder=1;
+      if(btn(4)){this.rudder=-1;this._padRudder=true;}
+      else if(btn(5)){this.rudder=1;this._padRudder=true;}
+      else if(this._padRudder){this.rudder=0;this._padRudder=false;}
       const edge=(i,action)=>{const now=btn(i),was=this['_pad'+i];
         this['_pad'+i]=now;if(now&&!was)this.on(action);};
       edge(0,'secondary');edge(1,'target');edge(2,'flare');edge(3,'camera');
-      edge(9,'pause');
-      if(btn(6)||btn(7))this.setThrottle(clamp(this.throttle+dt*(btn(7)?0.5:0.9),0,1));
+      edge(9,'pause');edge(11,'padlock'); // clique do analógico direito
+      // Bugfix (5.3): the pad could only raise the throttle (both
+      // triggers pushed it up, firing included). Fire/boost mapping is
+      // unchanged; throttle now moves on the D-pad, both ways.
+      if(btn(12))this.setThrottle(this.throttle+dt*0.85);
+      if(btn(13))this.setThrottle(this.throttle-dt*0.85);
+    }else{
+      // Pad disconnected mid-deflection: release what it owned.
+      if(this._padStick){this.stick=[0,0];this._padStick=false;}
+      if(this._padRudder){this.rudder=0;this._padRudder=false;}
     }
     const axis=(cur,target)=>cur+clamp(target-cur,-dt*(target?6.5:10),dt*(target?6.5:10));
     this.kb.pitch=axis(this.kb.pitch,(down('KeyS','ArrowDown')?1:0)-(down('KeyW','ArrowUp')?1:0));
@@ -282,6 +345,7 @@ class Input{
     const boost=this.boostHeld||this._padBoost||(down('ShiftLeft','ShiftRight')&&this.throttle>0.98);
     const fire=this.fireHeld||this._padFire||down('KeyF');
 
-    return{pitch,roll,yaw,throttle:this.throttle,brake,boost,fire};
+    return{pitch,roll,yaw,throttle:this.throttle,brake,boost,fire,
+      padlock:{active:this.padlock.active,yaw:this.padlock.yaw,pitch:this.padlock.pitch}};
   }
 }
