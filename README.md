@@ -1,4 +1,4 @@
-# Modern Air Combat — Cycle 3-3
+# Modern Air Combat — Beta Final
 
 Browser-based 3D free-flight / arcade combat fighter sim (WebGL 1, **zero external dependencies**).
 
@@ -24,9 +24,11 @@ Full air-combat game loop on top of the Cycle 3-2 zonal damage system:
 - **Combat HUD:** radar scope, target markers with lock state, threat
   warnings, weapon/ammo/heat readouts, objective and score.
 
-Controls: **FIRE** (hold) / `F` cannon · **SEC** / `T` missile ·
-**TGT** / `Tab` switch target · touch **BOOST** or Shift at full throttle
-for afterburner.
+Controls: **FOGO** (hold) / `F` cannon · **MÍSSIL** / `T` missile ·
+**ALVO** / `Tab` switch target · touch **TURBO** or Shift at full throttle
+for afterburner. The whole interface (menu, settings, HUD, cockpit,
+missions and messages) is in pt-BR; aviation codes (KT, FT, NM, PC) are
+explained in the in-game controls screen.
 
 ### Missions
 
@@ -88,15 +90,15 @@ Or open `index.html` directly (some browsers limit `file://` + WebGL).
 | Region | Control |
 |--------|---------|
 | **Left stick** | Pitch (vertical) / Roll (horizontal) |
-| **Throttle strip** | Power 0–100% (AB above ~85%) |
-| **BOOST** | Temporary thrust bump + audio |
+| **Throttle strip** | Power 0–100% (PC above ~85%) |
+| **TURBO** | Afterburner (hold) |
 | **Yaw bar** | Rudder (optional precision) |
 | **Right half** | Drag to look / orbit camera |
-| **FIRE** | Cannon (hold) |
-| **SEC** | Launch guided missile (needs target lock) |
-| **TGT** | Switch selected target |
-| **CAM / GEAR / BRK / CTR** | Camera, gear, speed brake, recenter look |
-| **WHEEL** | Wheel brakes (hold) |
+| **FOGO** | Cannon (hold) |
+| **MÍSSIL** | Launch guided missile (needs target lock) |
+| **ALVO** | Switch selected target |
+| **CÂM / TREM / AERO / CENTRO** | Camera, gear, speed brake, recenter look |
+| **RODA** | Wheel brakes (hold) |
 
 Portrait mode works but landscape is recommended.
 
@@ -128,6 +130,8 @@ Portrait mode works but landscape is recommended.
 modern_air_combat/
 ├── index.html
 ├── README.md
+├── tests/
+│   └── run.js          ← headless regression suite (node tests/run.js)
 └── js/
     ├── math.js
     ├── gl.js
@@ -155,7 +159,6 @@ modern_air_combat/
 - Balance (AI accuracy, weapon damage, mission timers) is an initial pass
   and needs tuning by playing on device.
 - Structure collision is volume-based (AABB/cylinders), not mesh-perfect.
-- Older UI text is still in English; mission/combat text is in pt-BR.
 
 ## Performance tips
 
@@ -171,3 +174,13 @@ Use **Medium** on mid-range phones. Adaptive scaler will drop resolution and tre
   structural/fire/physics/audio damage update.
 - **Cycle 3-3** — Complete Air Combat: weapons, target lock, enemy AI,
   missions, radar/HUD and scoring (this version).
+
+- **Beta Final** — full pt-BR interface, redesigned mobile menu (landscape
+  first, sticky call-to-action, settings/controls in two columns), complete
+  code review of Cycle 3-2/3-3, saved-settings/progress hardening, per-run
+  state-reset audit and a permanent headless regression suite
+  (`node tests/run.js`, no dependencies) covering startup, first frame and
+  audio update, free flight and all missions on both aircraft, frozen
+  weapon rules (1.15 s lock, 45 s missile resupply, cannon cadence/heat),
+  the Stage A particle budget and the no-shared-uniform shader rule.
+  Gameplay rules were not changed.

@@ -202,8 +202,8 @@ class MeshBuilder{
 class Renderer{
   constructor(canvas,antialias){
     const gl=canvas.getContext('webgl',{antialias,alpha:false,stencil:true,powerPreference:'high-performance'});
-    if(!gl)throw new Error('WebGL is not available in this browser.');
-    this.gl=gl;this.canvas=canvas;
+    if(!gl)throw new Error('WebGL indisponível neste navegador.');
+    this.gl=gl;this.canvas=canvas;this.maxAttribs=gl.getParameter(gl.MAX_VERTEX_ATTRIBS)||4;
     this.lit=this.program('lit',VS_LIT,FS_LIT);this.sky=this.program('sky',VS_SKY,FS_SKY);this.sea=this.program('sea',VS_SEA,FS_SEA);
     this.bill=this.program('bill',VS_BILL,FS_BILL);this.tex=this.program('tex',VS_TEX,FS_TEX);
     this.skyBuf=this.buffer(new Float32Array([-1,-1,1,-1,1,1,-1,-1,1,1,-1,1]));
@@ -218,11 +218,11 @@ class Renderer{
     const gl=this.gl,p=gl.createProgram();
     for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
       const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
-      if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error('Shader['+name+'/'+(type===gl.VERTEX_SHADER?'vertex':'fragment')+']: '+gl.getShaderInfoLog(s));
+      if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error('Shader['+name+'/'+(type===gl.VERTEX_SHADER?'vértice':'fragmento')+']: '+gl.getShaderInfoLog(s));
       gl.attachShader(p,s);
     }
     gl.linkProgram(p);
-    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('Link['+name+']: '+gl.getProgramInfoLog(p));
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('Ligação do shader ['+name+']: '+gl.getProgramInfoLog(p));
     const u={},a={};
     for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const n=gl.getActiveUniform(p,i).name;u[n]=gl.getUniformLocation(p,n);}
     for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_ATTRIBUTES);i++){const n=gl.getActiveAttrib(p,i).name;a[n]=gl.getAttribLocation(p,n);}
@@ -232,7 +232,7 @@ class Renderer{
   mesh(mb){return {buf:this.buffer(new Float32Array(mb.d)),count:mb.d.length/11};}
   use(prog){
     const gl=this.gl;gl.useProgram(prog.p);
-    for(let i=0;i<4;i++)gl.disableVertexAttribArray(i);
+    for(let i=0;i<this.maxAttribs;i++)gl.disableVertexAttribArray(i);
     for(const k in prog.a)gl.enableVertexAttribArray(prog.a[k]);
   }
   attr(prog,name,size,stride,off){if(name in prog.a)this.gl.vertexAttribPointer(prog.a[name],size,this.gl.FLOAT,false,stride*4,off*4);}

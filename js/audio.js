@@ -15,13 +15,13 @@ function damageAudioState(f){
   };
 }
 class Sound{
-  constructor(){this.ctx=null;this.master=0.8;this.engineVol=0.8;this.warnVol=0.7;this.nextBeep=0;}
+  constructor(){this.ctx=null;this.master=0.8;this.engineVol=0.8;this.warnVol=0.7;this.nextBeep=0;this.nextCriticalBeep=0;}
   start(){
     if(this.ctx){this.ctx.resume().catch(()=>{});return;}
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
     try{
       const c=this.ctx=new AC();
-      this.out=c.createGain();this.out.connect(c.destination);
+      this.out=c.createGain();this.out.gain.value=0;this.out.connect(c.destination);
       const len=c.sampleRate*2,buf=c.createBuffer(1,len,c.sampleRate),data=buf.getChannelData(0);
       let last=0;for(let i=0;i<len;i++){const w=Math.random()*2-1;last=(last+0.04*w)/1.04;data[i]=w*0.35+last*2.4;}
       this.noiseBuf=buf;
@@ -36,7 +36,8 @@ class Sound{
       this.turbine=osc('sawtooth',90);this.whine=osc('sine',900);this.hum=osc('triangle',400);
     }catch(e){this.ctx=null;}
   }
-  set(param,v){param.setTargetAtTime(v,this.ctx.currentTime,0.08);}
+  set(param,v){param.setTargetAtTime(Number.isFinite(v)?v:0,this.ctx.currentTime,0.08);}
+  resetWarnings(){this.nextBeep=0;this.nextCriticalBeep=0;}
   update(f,cockpit,active){
     if(!this.ctx)return;
     this.set(this.out.gain,active?this.master:0);
@@ -75,7 +76,7 @@ class Sound{
   }
   beep(freq,dur,vol,type='square'){
     if(!this.ctx)return;const c=this.ctx,o=c.createOscillator(),g=c.createGain(),t=c.currentTime;
-    o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol*this.warnVol*0.25,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+    o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(Math.max(0.001,vol*this.warnVol*0.25),t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);
     o.connect(g);g.connect(this.out);o.start(t);o.stop(t+dur);
   }
   thump(strength){
@@ -90,12 +91,12 @@ class Sound{
     const s=c.createBufferSource();s.buffer=this.noiseBuf;
     const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=1.2;
     f.frequency.setValueAtTime(2400,t);f.frequency.exponentialRampToValueAtTime(300,t+0.7);
-    const g=c.createGain();g.gain.setValueAtTime(0.9*this.master,t);
+    const g=c.createGain();g.gain.setValueAtTime(Math.max(0.001,0.9*this.master),t);
     g.gain.exponentialRampToValueAtTime(0.001,t+0.85);
     s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.9);
     const o=c.createOscillator();o.type='sawtooth';
     o.frequency.setValueAtTime(180,t);o.frequency.exponentialRampToValueAtTime(55,t+0.8);
-    const og=c.createGain();og.gain.setValueAtTime(0.16*this.master,t);
+    const og=c.createGain();og.gain.setValueAtTime(Math.max(0.001,0.16*this.master),t);
     og.gain.exponentialRampToValueAtTime(0.001,t+0.85);
     o.connect(og);og.connect(this.out);o.start(t);o.stop(t+0.9);
   }
@@ -118,7 +119,7 @@ class Sound{
     const c=this.ctx,s=c.createBufferSource();s.buffer=this.noiseBuf;
     const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=0.8;
     f.frequency.value=enemy?480:620;
-    const g=c.createGain();g.gain.setValueAtTime((enemy?0.18:0.46)*(vol==null?1:vol)*this.master,t);
+    const g=c.createGain();g.gain.setValueAtTime(Math.max(0.001,(enemy?0.18:0.46)*(vol==null?1:vol)*this.master),t);
     g.gain.exponentialRampToValueAtTime(0.001,t+0.12);
     s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.13);
   }
@@ -129,7 +130,7 @@ class Sound{
     const f=c.createBiquadFilter();f.type='bandpass';f.Q.value=1.4;
     f.frequency.setValueAtTime(320,t);f.frequency.exponentialRampToValueAtTime(1900,t+0.7);
     const g=c.createGain();g.gain.setValueAtTime(0.001,t);
-    g.gain.exponentialRampToValueAtTime(0.5*this.master,t+0.12);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001,0.5*this.master),t+0.12);
     g.gain.exponentialRampToValueAtTime(0.001,t+1.1);
     s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+1.2);
   }
@@ -138,7 +139,7 @@ class Sound{
     if(!this.ctx)return;this.thump(0.7+strength*0.9);
     const c=this.ctx,t=c.currentTime,s=c.createBufferSource();s.buffer=this.noiseBuf;
     const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=420;
-    const g=c.createGain();g.gain.setValueAtTime(0.55*strength*this.master,t);
+    const g=c.createGain();g.gain.setValueAtTime(Math.max(0.001,0.55*strength*this.master),t);
     g.gain.exponentialRampToValueAtTime(0.001,t+1.5);
     s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+1.6);
   }
@@ -148,13 +149,17 @@ class Sound{
     this.beep(2150,0.05,0.55,'square');}
   objective(){this.beep(880,0.12,0.6,'triangle');
     setTimeout(()=>this.beep(1318,0.18,0.6,'triangle'),130);}
-  // one warning at a time, highest priority first
+  // Critical warnings have their own gate: a low-priority caution must
+  // never suppress pull-up/stall/fire/threat for seconds.
   warn(kind,now){
-    if(!this.ctx||!kind||now<this.nextBeep)return;
-    if(kind==='pull'){this.beep(880,0.18,1);setTimeout(()=>this.beep(660,0.18,1),190);this.nextBeep=now+0.55;}
-    else if(kind==='stall'){this.beep(420,0.12,0.9);this.nextBeep=now+0.22;}
-    else if(kind==='fire'){this.beep(980,0.14,1,'square');setTimeout(()=>this.beep(760,0.16,1,'square'),170);this.nextBeep=now+1.4;}
-    else if(kind==='threat'){this.beep(1240,0.09,0.9,'square');setTimeout(()=>this.beep(1240,0.09,0.9,'square'),120);this.nextBeep=now+0.8;}
+    if(!this.ctx||!kind)return;
+    const critical=kind==='pull'||kind==='stall'||kind==='fire'||kind==='threat';
+    if(critical){if(now<this.nextCriticalBeep)return;}
+    else if(now<this.nextBeep||now<this.nextCriticalBeep)return;
+    if(kind==='pull'){this.beep(880,0.18,1);setTimeout(()=>this.beep(660,0.18,1),190);this.nextCriticalBeep=now+0.55;}
+    else if(kind==='stall'){this.beep(420,0.12,0.9);this.nextCriticalBeep=now+0.22;}
+    else if(kind==='fire'){this.beep(980,0.14,1,'square');setTimeout(()=>this.beep(760,0.16,1,'square'),170);this.nextCriticalBeep=now+1.4;}
+    else if(kind==='threat'){this.beep(1240,0.09,0.9,'square');setTimeout(()=>this.beep(1240,0.09,0.9,'square'),120);this.nextCriticalBeep=now+0.8;}
     else if(kind==='gear'){this.beep(560,0.3,0.6,'triangle');this.nextBeep=now+1.1;}
     else{this.beep(740,0.14,0.6,'triangle');this.nextBeep=now+2.4;}
   }

@@ -81,14 +81,14 @@ class Hud{
 
     // ─── Secondary strip (discreet) ───
     const thr=Math.round(f.throttle*100);
-    const ab=f.boosting?' AB':(f.spool>0.86?' AB':'');
+    const ab=f.boosting?' PC':(f.spool>0.86?' PC':'');
     const al=(f.opts&&f.opts.assistLevel)||'low';
     const secY=h-Math.max(16,14*u)- (document.body.classList.contains('portrait')?8:0);
     g.shadowBlur=0;
     // Throttle + G only when meaningful
     const gStr=Math.abs(f.G-1)>0.15?`  ${f.G.toFixed(1)}G`:'';
-    text(`THR ${thr}%${ab}${gStr}`,cx,secY-14*u,11,'center',C.soft,500);
-    text(`ASSIST ${al.toUpperCase()}`,cx,secY,10,'center',C.dim,500);
+    text(`POT ${thr}%${ab}${gStr}`,cx,secY-14*u,11,'center',C.soft,500);
+    text(`ASSIST. ${{off:'DESL.',low:'BAIXA',high:'ALTA'}[al]||'BAIXA'}`,cx,secY,10,'center',C.dim,500);
 
     // ─── Combat overlay (Cycle 3-3): targets, radar, weapons ───
     if(combat)this._drawCombat(g,f,view,combat,u,C,cx,cy,w,h,text,line);
@@ -101,8 +101,8 @@ class Hud{
       const along=f.pos[2]-(WORLD.runway.len/2-380);
       if(f.gearDown&&!f.onGround&&along>-200&&along<12000&&Math.abs(f.pos[0])<2500){
         const slope=Math.atan2(f.pos[1]-WORLD.fieldY-f.def.gearHeight,Math.max(1,along))/DEG;
-        const msg=slope>3.5?'HIGH':slope<2.5?'LOW':'ON GS';
-        const col=msg==='ON GS'?C.prim:C.caut;
+        const msg=slope>3.5?'ALTO':slope<2.5?'BAIXO':'NA RAMPA';
+        const col=msg==='NA RAMPA'?C.prim:C.caut;
         text(msg,cx,h*0.62,13,'center',col,600);
       }
     }
@@ -309,7 +309,7 @@ class Hud{
       const maj=n%10===0;
       line(x,hy,x,hy+(maj?7:4)*u,maj?1.5:1.1);
       if(maj){
-        const label={0:'N',90:'E',180:'S',270:'W'}[n]||String(Math.round(n/10)).padStart(2,'0');
+        const label={0:'N',90:'L',180:'S',270:'O'}[n]||String(Math.round(n/10)).padStart(2,'0');
         text(label,x,hy-11*u,11,'center',C.dim);
       }
     }
@@ -344,7 +344,7 @@ class Hud{
     text(String(Math.round(ft)),x+bw/2,y+1,17,'center',C.prim,700);
     text('FT',x+bw/2,y-bh/2-9*u,9,'center',C.dim,500);
     // AGL when low
-    if(aglFt<2500)text('R '+Math.round(aglFt),x+bw/2,y+bh/2+11*u,10,'center',C.soft);
+    if(aglFt<2500)text('SOLO '+Math.round(aglFt),x+bw/2,y+bh/2+11*u,10,'center',C.soft);
   }
 
   _drawWarnings(g,f,warnings,u,C,cx,wy,text){
@@ -355,24 +355,24 @@ class Hud{
       text(msg,cx,y,18,'center',col,700);
       y+=22*u;
     };
-    if(warnings.pull)alert('PULL UP',C.warn);
-    if(warnings.stall)alert('STALL',C.warn);
-    if(f.fireLevel&&f.fireLevel()>0.05)alert('FIRE',C.warn);
-    if(warnings.gear)alert('GEAR',C.caut);
+    if(warnings.pull)alert('PUXE!',C.warn);
+    if(warnings.stall)alert('ESTOL',C.warn);
+    if(f.fireLevel&&f.fireLevel()>0.05)alert('FOGO',C.warn);
+    if(warnings.gear)alert('TREM!',C.caut);
     if(Math.min(f.health.lwing,f.health.rwing)<0.45)
-      alert(f.health.lwing<f.health.rwing?'L WING':'R WING',C.caut);
-    else if(f.health.tail<0.45)alert('TAIL',C.caut);
+      alert(f.health.lwing<f.health.rwing?'ASA ESQ':'ASA DIR',C.caut);
+    else if(f.health.tail<0.45)alert('CAUDA',C.caut);
 
     const twin=typeof f.isTwin==='function'&&f.isTwin();
     const eng=twin?Math.min(f.health.engineL,f.health.engineR):f.health.engine;
     if(eng<0.55){
-      let msg='ENGINE';
-      if(eng<=0.05)msg='ENGINE OUT';
+      let msg='MOTOR';
+      if(eng<=0.05)msg='MOTOR PARADO';
       else if(twin&&(f.health.engineL<0.55)!==(f.health.engineR<0.55))
-        msg=f.health.engineL<0.55?'L ENG':'R ENG';
+        msg=f.health.engineL<0.55?'MOTOR ESQ':'MOTOR DIR';
       alert(msg,C.caut);
     }
     // Over-G caution (subtle)
-    if(Math.abs(f.G)>7.5)alert('OVER-G',C.caut);
+    if(Math.abs(f.G)>7.5)alert('EXCESSO DE G',C.caut);
   }
 }

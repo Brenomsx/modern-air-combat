@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Modern Air Combat</title>
-<meta name="claude:search" content="Modern Air Combat is a playable 3D fighter jet flight simulator. Take off, fly over an island, switch between cockpit, chase and cinematic cameras, and land. It has a head-up display, cockpit instruments, damage effects, synthesised sound, touch controls and keyboard controls.">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Modern Air Combat — Combate Aéreo</title>
+<meta name="description" content="Modern Air Combat: simulador 3D de caça. Decole, voe sobre a ilha, alterne entre câmeras de cockpit, perseguição e cinema, combata em missões e pouse. HUD, instrumentos, danos modulares, som sintetizado e controles touch e de teclado.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
 :root{--bg:#070b10;--panel:rgba(9,14,20,.86);--line:rgba(140,180,210,.2);--text:#e6eef5;--dim:#8ea3b4;--accent:#ffb02e;--ok:#5fe39a;
 --sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
@@ -20,14 +20,14 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="3D flight view"></canvas>
+<canvas id="gl" aria-label="Vista 3D do voo"></canvas>
 <canvas id="hud" aria-hidden="true"></canvas>
 
 <style>
 #loading,#error{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--bg);z-index:20;letter-spacing:.2em}
 #error{letter-spacing:0;color:#ff8a80}
 </style>
-<div id="loading">MODERN AIR COMBAT<br><small style="color:var(--dim)">Building terrain and airframes…</small></div>
+<div id="loading">MODERN AIR COMBAT<br><small style="color:var(--dim)">Gerando terreno e aeronaves…</small></div>
 <div id="error" hidden></div>
 
 <style>
@@ -52,17 +52,22 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 .row{display:flex;gap:8px;margin-top:8px}.row button{flex:1;min-height:42px}
 .stack button{display:block;width:100%;min-height:46px;margin-top:8px;letter-spacing:.08em}
 </style>
-<section id="menu" class="screen" hidden>
+<section id="menu" class="screen" hidden aria-labelledby="menuTitle">
   <div class="panel">
-    <h1>MODERN<em>AIR COMBAT</em></h1>
-    <p class="tag">COMBATE AÉREO · BASE DA ILHA</p>
-    <div class="planes">
-      <button data-plane="kestrel"><b>AV-16 Kestrel</b><span>Single-engine</span></button>
-      <button data-plane="vanta"><b>AV-31 Vanta</b><span>Twin-engine</span></button>
+    <div class="menuHead">
+      <h1 id="menuTitle">MODERN<em>AIR COMBAT</em></h1>
+      <span class="betaBadge">BETA FINAL</span>
+    </div>
+    <p class="tag">REALISMO NA EXPERIÊNCIA · ARCADE NA JOGABILIDADE</p>
+    <p class="secLabel" id="planeLabel">AERONAVE</p>
+    <div class="planes" role="group" aria-labelledby="planeLabel">
+      <button data-plane="kestrel"><b>AV-16 Kestrel</b><span>Monomotor · ágil</span></button>
+      <button data-plane="vanta"><b>AV-31 Vanta</b><span>Bimotor · potente</span></button>
     </div>
     <p id="planeInfo"></p>
     <div id="planeStats"></div>
-    <div class="row" id="modeRow">
+    <p class="secLabel" id="modeLabel">MODO</p>
+    <div class="row" id="modeRow" role="group" aria-labelledby="modeLabel">
       <button id="btnModeFree" aria-pressed="true">VOO LIVRE</button>
       <button id="btnModeMission" aria-pressed="false">MISSÃO</button>
     </div>
@@ -88,21 +93,23 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 .opt input[type=range]{width:150px;accent-color:var(--accent);touch-action:pan-x}
 .opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
 </style>
-<section id="settings" class="screen" hidden>
-  <div class="panel">
-    <h2>SETTINGS</h2>
-    <label class="opt">Graphics quality<select data-set="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-    <label class="opt">Sky<select data-set="time"><option value="day">Midday</option><option value="golden">Golden hour</option><option value="overcast">Overcast</option></select></label>
-    <label class="opt">Turbulence<select data-set="turbulence"><option value="off">Off</option><option value="light">Light</option><option value="heavy">Heavy</option></select></label>
-    <label class="opt">Flight assist<select data-set="assistLevel"><option value="off">Off</option><option value="low">Low</option><option value="high">High</option></select></label>
-    <label class="opt">Stick sensitivity<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
-    <label class="opt">Random system faults<input type="checkbox" data-set="faults"></label>
-    <label class="opt">Invert pitch<input type="checkbox" data-set="invert"></label>
-    <label class="opt">Touch controls<input type="checkbox" data-set="touch"></label>
-    <label class="opt">Master volume<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
-    <label class="opt">Engine and wind<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
-    <label class="opt">Warnings<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
-    <button class="back go">DONE</button>
+<section id="settings" class="screen" hidden aria-labelledby="settingsTitle">
+  <div class="panel wide">
+    <h2 id="settingsTitle">AJUSTES</h2>
+    <div class="optGrid">
+    <label class="opt">Qualidade gráfica<select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
+    <label class="opt">Céu<select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option></select></label>
+    <label class="opt">Turbulência<select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
+    <label class="opt">Assistência de voo<select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
+    <label class="opt">Sensibilidade do manche<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
+    <label class="opt">Falhas aleatórias<input type="checkbox" data-set="faults"></label>
+    <label class="opt">Inverter arfagem<input type="checkbox" data-set="invert"></label>
+    <label class="opt">Controles touch<input type="checkbox" data-set="touch"></label>
+    <label class="opt">Volume geral<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
+    <label class="opt">Motor e vento<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
+    <label class="opt">Alertas<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
+    </div>
+    <button class="back go">PRONTO</button>
   </div>
 </section>
 
@@ -110,51 +117,51 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;border-bottom:1px solid var(--line)}td:first-child{color:var(--accent);white-space:nowrap}
 .how{font-size:13px;color:var(--dim);margin-top:10px}
 </style>
-<section id="controls" class="screen" hidden>
-  <div class="panel">
-    <h2>CONTROLS</h2>
+<section id="controls" class="screen" hidden aria-labelledby="controlsTitle">
+  <div class="panel wide">
+    <h2 id="controlsTitle">CONTROLES</h2>
     <table>
-      <tr><td>S / W</td><td>Pull up / push down (or arrow keys)</td></tr>
-      <tr><td>A / D</td><td>Roll left / right</td></tr>
-      <tr><td>Q / E</td><td>Rudder left / right</td></tr>
-      <tr><td>Shift / Ctrl</td><td>Throttle up / down (X / Z also work)</td></tr>
-      <tr><td>B · V</td><td>Wheel brakes (hold) · speed brake</td></tr>
-      <tr><td>G · C</td><td>Landing gear · camera</td></tr>
-      <tr><td>Space</td><td>Pause</td></tr>
-      <tr><td>Drag · wheel</td><td>Look around · zoom (R re-centres)</td></tr>
+      <tr><td>S / W</td><td>Subir / descer (ou setas)</td></tr>
+      <tr><td>A / D</td><td>Rolar para esquerda / direita</td></tr>
+      <tr><td>Q / E</td><td>Leme esquerda / direita</td></tr>
+      <tr><td>Shift / Ctrl</td><td>Acelerador + / − (X / Z também)</td></tr>
+      <tr><td>B · V</td><td>Freio das rodas (segurar) · freio aerodinâmico</td></tr>
+      <tr><td>G · C</td><td>Trem de pouso · câmera</td></tr>
+      <tr><td>Espaço</td><td>Pausar</td></tr>
+      <tr><td>Arrastar · roda</td><td>Olhar ao redor · zoom (R recentra)</td></tr>
       <tr><td>F (segurar)</td><td>Canhão</td></tr>
       <tr><td>T</td><td>Lançar míssil (precisa travar o alvo)</td></tr>
       <tr><td>Tab / Y</td><td>Trocar alvo</td></tr>
-      <tr><td>Shift no máximo</td><td>Pós-combustor (boost)</td></tr>
-      <tr><td>Touch</td><td>Stick esquerdo · acelerador · BOOST · FIRE canhão (segurar) · SEC míssil · TGT trocar alvo</td></tr>
+      <tr><td>Shift no máximo</td><td>Pós-combustor (TURBO)</td></tr>
+      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar</td></tr>
     </table>
-    <p class="how"><b>Take off:</b> throttle to 100% (or BOOST), ease back at ~150 kt, raise gear once climbing.<br><b>Land:</b> gear down below 300 kt, fly 150–170 kt, aim for two red / two white PAPI, gentle touchdown, idle + brake.<br><b>Assist:</b> Off = raw physics · Low = gentle stabilisation · High = casual-friendly recovery.<br>Stopping on the runway/apron with idle throttle repairs damage.</p>
-    <button class="back go">BACK</button>
+    <p class="how"><b>Decolar:</b> acelerador a 100% (ou TURBO), puxe suave a ~150 kt e recolha o trem ao subir.<br><b>Pousar:</b> trem baixado abaixo de 300 kt, voe a 150–170 kt, mire duas vermelhas / duas brancas do PAPI, toque suave, motor no mínimo + freio.<br><b>Assistência:</b> Desligada = física pura · Baixa = estabilização leve · Alta = recuperação fácil.<br>Parar na pista ou no pátio com o motor no mínimo repara os danos. KT = nós, FT = pés, NM = milhas náuticas, PC = pós-combustor.</p>
+    <button class="back go">VOLTAR</button>
   </div>
 </section>
 
-<section id="pause" class="screen" hidden>
+<section id="pause" class="screen" hidden aria-labelledby="pauseTitle">
   <div class="panel stack">
-    <h2>PAUSED</h2>
-    <button id="btnResume" class="go">RESUME</button>
-    <button id="btnRestart">Restart flight</button>
-    <button id="btnPauseSettings">Settings</button>
-    <button id="btnPauseControls">Controls</button>
-    <button id="btnFault">Fault drill: damage a random system</button>
-    <button id="btnMain">Main menu</button>
+    <h2 id="pauseTitle">PAUSADO</h2>
+    <button id="btnResume" class="go">CONTINUAR</button>
+    <button id="btnRestart">Reiniciar voo</button>
+    <button id="btnPauseSettings">Ajustes</button>
+    <button id="btnPauseControls">Controles</button>
+    <button id="btnFault">Treino de falha: danificar um sistema</button>
+    <button id="btnMain">Menu principal</button>
   </div>
 </section>
 
-<section id="crash" class="screen" hidden>
+<section id="crash" class="screen" hidden aria-labelledby="crashTitle">
   <div class="panel stack">
-    <h2 style="color:#ff6257">AIRCRAFT LOST</h2>
+    <h2 id="crashTitle" style="color:#ff6257">AERONAVE PERDIDA</h2>
     <p id="crashReason"></p>
-    <button id="btnCrashRestart" class="go">FLY AGAIN</button>
-    <button id="btnCrashMain">Main menu</button>
+    <button id="btnCrashRestart" class="go">VOAR DE NOVO</button>
+    <button id="btnCrashMain">Menu principal</button>
   </div>
 </section>
 
-<section id="result" class="screen" hidden>
+<section id="result" class="screen" hidden aria-labelledby="resultTitle">
   <div class="panel stack">
     <h2 id="resultTitle">MISSÃO CUMPRIDA</h2>
     <p id="resultBody" style="font-size:14px;line-height:1.7"></p>
@@ -181,8 +188,8 @@ body.touch-controls #topDesktopOps{display:none}
 <div id="flash"></div>
 <div id="flightui" hidden>
   <div id="top">
-    <div><button id="btnPause" aria-label="Pause">❚❚</button><button id="btnFull">FULL</button></div>
-    <div id="topDesktopOps"><button id="btnCam">CAM</button><button id="btnGear">GEAR</button><button id="btnAirbrake">SPD BRK</button></div>
+    <div><button id="btnPause" aria-label="Pausar">❚❚</button><button id="btnFull" aria-label="Tela cheia">TELA</button></div>
+    <div id="topDesktopOps"><button id="btnCam" aria-label="Trocar câmera">CÂM</button><button id="btnGear" aria-label="Trem de pouso" aria-pressed="false">TREM</button><button id="btnAirbrake" aria-label="Freio aerodinâmico" aria-pressed="false">FREIO AERO</button></div>
   </div>
   <div id="mission"></div>
 </div>
@@ -273,22 +280,22 @@ body.touch-controls #topDesktopOps{display:none}
 .portrait #btnFire{width:60px;height:60px}
 </style>
 <div id="touch" hidden>
-  <div id="lookZone" aria-label="Camera look"></div>
-  <div id="stick" aria-label="Flight stick"><div id="knob"></div></div>
-  <div id="throttle" aria-label="Throttle"><div id="thrFill"></div><i></i><span id="thrText">0</span></div>
-  <button id="btnBoost" type="button" aria-label="Boost">BOOST</button>
-  <div id="rudder" aria-label="Rudder"><span><b>YAW</b><b></b></span><div id="rudderKnob"></div></div>
+  <div id="lookZone" role="group" aria-label="Olhar ao redor"></div>
+  <div id="stick" role="group" aria-label="Manche de voo"><div id="knob"></div></div>
+  <div id="throttle" role="group" aria-label="Acelerador"><div id="thrFill"></div><i></i><span id="thrText">0</span></div>
+  <button id="btnBoost" type="button" aria-label="Pós-combustor (segurar)">TURBO</button>
+  <div id="rudder" role="group" aria-label="Leme"><span><b>LEME</b><b></b></span><div id="rudderKnob"></div></div>
   <div id="combatCluster">
     <div id="utilRow">
-      <button id="btnTouchCam" type="button">CAM</button>
-      <button id="btnTouchGear" type="button">GEAR</button>
-      <button id="btnTouchBrake" type="button">BRK</button>
-      <button id="btnRecenter" type="button">CTR</button>
+      <button id="btnTouchCam" type="button" aria-label="Trocar câmera">CÂM</button>
+      <button id="btnTouchGear" type="button" aria-label="Trem de pouso" aria-pressed="false">TREM</button>
+      <button id="btnTouchBrake" type="button" aria-label="Freio aerodinâmico" aria-pressed="false">AERO</button>
+      <button id="btnRecenter" type="button" aria-label="Recentrar câmera">CENTRO</button>
     </div>
-    <button id="btnTarget" type="button" aria-label="Trocar alvo">TGT</button>
-    <button id="btnSecondary" type="button" aria-label="Lançar míssil">SEC</button>
-    <button id="btnFire" type="button" aria-label="Primary weapon">FIRE</button>
-    <button id="btnBrake" type="button">WHEEL</button>
+    <button id="btnTarget" type="button" aria-label="Trocar alvo">ALVO</button>
+    <button id="btnSecondary" type="button" aria-label="Lançar míssil">MÍSSIL</button>
+    <button id="btnFire" type="button" aria-label="Canhão (segurar)">FOGO</button>
+    <button id="btnBrake" type="button" aria-label="Freio das rodas (segurar)">RODA</button>
   </div>
 </div>
 
@@ -298,12 +305,79 @@ body.touch-controls #topDesktopOps{display:none}
 .portrait #menu .panel{margin:auto auto 0;max-height:72%;overflow:auto}
 @media (max-height:520px){
   h1{font-size:25px}h1 em{display:inline;margin-left:8px}.tag{margin:2px 0 6px}.panel{padding:10px 14px}
-  #planeInfo,#planeStats{display:none}.planes button{min-height:44px}.go{min-height:40px}.planes{margin-bottom:0}
-  .stack button{min-height:36px;margin-top:5px}
 }
 </style>
-<div id="rotate">Turn your phone to landscape for the full cockpit</div>
+<div id="rotate">Vire o celular deitado para o cockpit completo</div>
 
+
+<style>
+/* ===== Beta final: menu reform (visual only; controls/rules untouched) ===== */
+.panel{
+  background:linear-gradient(165deg,rgba(16,26,38,.92),rgba(7,12,18,.88));
+  border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.5);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  max-height:calc(100dvh - 28px - var(--sat) - var(--sab));overflow:auto;
+  scrollbar-width:thin;
+}
+.panel.wide{width:min(780px,96vw)}
+.menuHead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.betaBadge{flex:none;margin-top:4px;padding:3px 8px;border:1px solid var(--accent);
+  border-radius:999px;color:var(--accent);font-size:10px;font-weight:800;letter-spacing:.14em}
+.secLabel{margin:10px 0 5px;color:var(--dim);font-size:10px;font-weight:800;letter-spacing:.18em}
+button{border-radius:10px;transition:background .12s,border-color .12s,transform .08s}
+button:active{transform:scale(.98)}
+.planes button,.row button{position:relative}
+.planes button[aria-pressed=true]::after,#modeRow button[aria-pressed=true]::after{
+  content:"✓";position:absolute;top:4px;right:8px;color:var(--accent);font-weight:800}
+.go{border-radius:10px;box-shadow:0 6px 18px rgba(255,176,46,.25)}
+.opt{min-height:48px;font-size:14px}
+.opt select{min-height:40px;border-radius:8px}
+.opt input[type=checkbox]{width:26px;height:26px;flex:none}
+.opt input[type=range]{flex:1;min-width:90px;height:32px}
+.optGrid{display:grid;grid-template-columns:1fr;column-gap:26px}
+#mission{white-space:pre-line;font-size:12.5px;max-width:min(300px,34vw);
+  border-radius:0 8px 8px 0;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+#toast{max-width:min(560px,86vw);font-size:14px;border-radius:8px}
+#top button{min-width:52px;min-height:48px}
+#btnSecondary,#btnTarget{font-size:11px}
+#utilRow button,#btnBrake{font-size:11px;min-height:48px}
+#btnBoost{font-size:11px}
+@media (min-width:700px){
+  .optGrid{grid-template-columns:1fr 1fr}
+  #controls table{display:block}
+  #controls tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:26px}
+  #controls tr{display:grid;grid-template-columns:104px 1fr}
+  #controls .how{columns:2;column-gap:26px}
+}
+/* Landscape phones (the target): everything reachable, CTA always visible,
+   aircraft comparison kept, touch targets stay >= 44-48px. */
+@media (orientation:landscape) and (max-height:540px){
+  .screen{padding:calc(8px + var(--sat)) calc(12px + var(--sar)) calc(8px + var(--sab)) calc(12px + var(--sal))}
+  .panel{padding:12px 16px;max-height:calc(100dvh - 16px - var(--sat) - var(--sab))}
+  #menu .panel{width:min(460px,58vw)}
+  h1{font-size:24px}h1 em{display:inline;margin-left:8px}
+  h2{font-size:19px;margin-bottom:8px}
+  .tag{margin:2px 0 4px;font-size:10px}
+  .secLabel{margin:7px 0 4px}
+  #planeInfo{display:block;font-size:12px;margin:6px 0 2px}
+  #planeStats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:2px 0}
+  .stat{grid-template-columns:1fr;gap:3px;font-size:10px}
+  .planes button{min-height:48px;padding:6px 10px}
+  .row{margin-top:6px}.row button{min-height:46px}
+  .go{min-height:48px;margin-top:8px}
+  /* CTA sticks to the panel bottom while the menu scrolls (display:contents
+     makes the panel its containing block; [hidden] still wins). */
+  #freeBox,#missionBox{display:contents}
+  #menu .go,#settings .go,#controls .go{position:sticky;bottom:0;z-index:1}
+  .stack button{min-height:46px;margin-top:6px}
+  #missionInfo{font-size:12px;margin:6px 0 2px}
+  .opt{min-height:44px;font-size:13px}
+  table{font-size:12.5px}td{padding:3px 6px}
+  .how{font-size:12.5px;margin-top:8px}
+}
+.portrait #menu .panel{margin:auto auto 0;max-height:calc(100dvh - 24px - var(--sat) - var(--sab));width:100%}
+.portrait #rotate{bottom:auto;top:calc(64px + var(--sat))}
+</style>
 <script src="js/math.js"></script>
 <script src="js/gl.js"></script>
 <script src="js/aircraft.js"></script>

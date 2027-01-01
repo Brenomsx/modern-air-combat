@@ -31,14 +31,14 @@ const PHYS={g:9.81,rho0:1.225,scaleHeight:8500,dt:1/120,
 // always keeps enough authority to attempt a landing.
 const DAMAGE_PARTS=['engine','lwing','rwing','tipL','tipR','tail','gear','body'];
 const DAMAGE_LABEL={
-  engine:'ENGINE',engineL:'L ENGINE',engineR:'R ENGINE',
-  lwing:'L WING',rwing:'R WING',tipL:'L WINGTIP',tipR:'R WINGTIP',
-  tail:'TAIL',gear:'GEAR',body:'FUSELAGE'
+  engine:'MOTOR',engineL:'MOTOR ESQ',engineR:'MOTOR DIR',
+  lwing:'ASA ESQ',rwing:'ASA DIR',tipL:'PONTA ESQ',tipR:'PONTA DIR',
+  tail:'CAUDA',gear:'TREM',body:'FUSELAGEM'
 };
 // Discrete damage states derived from continuous health (0..1). Thresholds
 // match the colours the MFD silhouette already used (0.8 / 0.45), with 0.15
 // as the failure floor. States are classification only in stage 1.
-const DAMAGE_STATE_LABEL={ok:'OK',damaged:'DAMAGED',critical:'CRITICAL',failed:'FAILED'};
+const DAMAGE_STATE_LABEL={ok:'OK',damaged:'DANIFICADO',critical:'CRÍTICO',failed:'FALHOU'};
 function damageStateOf(health){
   return health>0.8?'ok':health>0.45?'damaged':health>0.15?'critical':'failed';
 }
@@ -100,7 +100,7 @@ class Flight{
     this.fire={engine:0,engineL:0,engineR:0,lwing:0,rwing:0,body:0};
     this.detached={tipL:false,tipR:false,flapL:false,flapR:false,stabL:false,stabR:false,rudder:false};
     this.flutter=0;this.surgeL=1;this.surgeR=1;this.collisionCooldown=0;
-    this.lastLanding=null;this.events=[];
+    this.lastLanding=null;this.events=[];this._dmgEventAcc={};this._dmgEventAt={};
     this.prev={pos:this.pos.slice(),q:this.q.slice()};
     this.repairTime=0;
   }
@@ -151,7 +151,18 @@ class Flight{
     if(target==='engineL'||target==='engineR'||target==='engine')this.syncEngineHealth();
     if(this.health[target]<before){
       this.shake=Math.min(1.5,this.shake+amount*1.6);
-      this.emit('damage',{part:target,why,amount});
+      // Continuous damage arrives per substep (120/s): aggregate tiny
+      // amounts into one event per zone every ~0.25 s of flight time.
+      // Damage rates themselves are untouched.
+      if(amount>0.03)this.emit('damage',{part:target,why,amount});
+      else{
+        this._dmgEventAcc[target]=(this._dmgEventAcc[target]||0)+amount;
+        if(this.time-(this._dmgEventAt[target]??-99)>=0.25){
+          this._dmgEventAt[target]=this.time;
+          this.emit('damage',{part:target,why,amount:this._dmgEventAcc[target]});
+          this._dmgEventAcc[target]=0;
+        }
+      }
       this.refreshDamageStates();
       this.checkDetach();
     }
@@ -228,13 +239,13 @@ class Flight{
     this.flutter=0;
     this.syncEngineHealth();
     this.refreshDamageStates();
-    this.emit('msg','Ground crew: aircraft repaired');
+    this.emit('msg','Equipe de solo: aeronave reparada');
   }
   randomFault(){
     // Physical zones only (independent engines for twin airframes)
     const pool=this.damageZones();
     const part=pool[(Math.random()*pool.length)|0];
-    this.damage(part,0.3+Math.random()*0.35,'Simulated fault');
+    this.damage(part,0.3+Math.random()*0.35,'Falha simulada');
     return part;
   }
   worst(){
@@ -249,8 +260,8 @@ class Flight{
     this.emit('crash',{why:reason});
   }
   toggleGear(){
-    if(this.onGround){this.emit('msg','Gear locked while on the ground');return;}
-    if(this.health.gear<0.4){this.emit('msg','GEAR JAMMED');return;}
+    if(this.onGround){this.emit('msg','Trem travado no solo');return;}
+    if(this.health.gear<0.4){this.emit('msg','TREM PRESO');return;}
     this.gearDown=!this.gearDown;this.emit('gear',this.gearDown);
   }
   /** Recover from non-finite state (rare numerical blow-up). */
@@ -261,7 +272,7 @@ class Flight{
       this.vel=[0,0,-80];
       this.q=Q.euler(0,0,0);
       this.p=this.qr=this.r=0;
-      this.emit('msg','Flight computer reset (numerical fault)');
+      this.emit('msg','Computador de voo reiniciado (falha numérica)');
     }
     this.p=clamp(this.p,-PHYS.maxRollRate,PHYS.maxRollRate);
     this.qr=clamp(this.qr,-PHYS.maxPitchRate,PHYS.maxPitchRate);
@@ -469,12 +480,12 @@ class Flight{
 
     // structural limits
     if(!this.onGround){
-      if(this.G>maxG+1.2||this.G<d.minG-1.5){this.damage('lwing',0.12*dt,'Over-G');this.damage('rwing',0.12*dt,'Over-G');
+      if(this.G>maxG+1.2||this.G<d.minG-1.5){this.damage('lwing',0.12*dt,'Excesso de G');this.damage('rwing',0.12*dt,'Excesso de G');
         // Pulling hard on a critical wing tears its tip off.
-        if(h.lwing<0.45)this.damage('tipL',0.25*dt,'Over-G');
-        if(h.rwing<0.45)this.damage('tipR',0.25*dt,'Over-G');}
-      if(this.gear>0.3&&this.ias>190)this.damage('gear',0.18*dt,'Gear overspeed');
-      if(this.ias>430)this.damage('tail',0.05*dt,'Overspeed');
+        if(h.lwing<0.45)this.damage('tipL',0.25*dt,'Excesso de G');
+        if(h.rwing<0.45)this.damage('tipR',0.25*dt,'Excesso de G');}
+      if(this.gear>0.3&&this.ias>190)this.damage('gear',0.18*dt,'Trem em excesso de velocidade');
+      if(this.ias>430)this.damage('tail',0.05*dt,'Excesso de velocidade');
       this.airTime+=dt;
       if(this.opts.faults&&this.airTime>25&&Math.random()<dt/90){this.randomFault();this.airTime=5;}
     }
@@ -518,7 +529,7 @@ class Flight{
           if(hit){const d=Math.sqrt(d2)||0.001;normal=[dx/d,0,dz/d];depth=c.r-d+0.05;}
         }
         if(hit){
-          if(V.len(this.vel)>25){this.crash('Impact with '+c.name);return;}
+          if(V.len(this.vel)>25){this.crash('Impacto com '+c.name);return;}
           // Slow strike: debit the touched zone once, push the airframe
           // out of the volume and cool down so resting contact cannot
           // drain health every substep.
@@ -526,7 +537,7 @@ class Flight{
           this.vel=V.mul(this.vel,0.2);this.shake=1;
           if(this.collisionCooldown<=0){
             this.collisionCooldown=0.8;
-            this.damage(sm.zone,0.2,'Structure strike');
+            this.damage(sm.zone,0.2,'Choque com estrutura');
           }
           return;
         }
@@ -537,20 +548,20 @@ class Flight{
   contact(dt,input){
     const d=this.def,x=this.pos[0],z=this.pos[2];
     const ground=this.world.height(x,z);
-    if(ground<0&&this.pos[1]<1.2){this.crash('Impact with the sea');this.pos[1]=1.2;return;}
+    if(ground<0&&this.pos[1]<1.2){this.crash('Impacto com o mar');this.pos[1]=1.2;return;}
     const gearOK=this.gear>0.95&&this.health.gear>0.1;
     const clearance=gearOK?d.gearHeight:1.1;
     // wingtips and nose
     for(const tip of [[d.twin?6.9:5,0,2],[d.twin?-6.9:-5,0,2],[0,0,d.twin?-9:-7.6],[0,0,6.5]]){
       const w=V.add(this.pos,Q.rot(this.q,tip));
       if(w[1]<this.world.height(w[0],w[2])-0.1){
-        if(V.len(this.vel)>60){this.crash('Airframe struck the ground');return;}
+        if(V.len(this.vel)>60){this.crash('Aeronave bateu no solo');return;}
         // Located: a tip scrape debits the tip (parent wing takes only a
         // share), nose debits fuselage, tail debits tail (tail strike).
-        if(tip[0]!==0){this.damage(tip[0]>0?'tipR':'tipL',0.5*dt,'Wing strike');
-          this.damage(tip[0]>0?'rwing':'lwing',0.15*dt,'Wing strike');}
-        else if(tip[2]<0)this.damage('body',0.4*dt,'Nose strike');
-        else this.damage('tail',0.4*dt,'Tail strike');
+        if(tip[0]!==0){this.damage(tip[0]>0?'tipR':'tipL',0.5*dt,'Choque de asa');
+          this.damage(tip[0]>0?'rwing':'lwing',0.15*dt,'Choque de asa');}
+        else if(tip[2]<0)this.damage('body',0.4*dt,'Choque de nariz');
+        else this.damage('tail',0.4*dt,'Choque de cauda');
       }
     }
     if(this.pos[1]-clearance>ground){
@@ -563,21 +574,21 @@ class Flight{
     const into=-V.dot(this.vel,normal);
     if(!this.onGround){ // touchdown
       const sink=Math.max(0,into),paved=this.world.onPaved(x,z),hs=Math.hypot(this.vel[0],this.vel[2]);
-      if(normal[1]<0.94&&hs>30){this.crash('Flew into terrain');return;}
-      if(sink>PHYS.crashSink){this.crash('Impact at '+Math.round(sink)+' m/s sink rate');return;}
-      if(Math.abs(e.phi)>40*DEG||e.theta<-14*DEG){this.crash('Hit the ground in an unsafe attitude');return;}
+      if(normal[1]<0.94&&hs>30){this.crash('Voou contra o terreno');return;}
+      if(sink>PHYS.crashSink){this.crash('Impacto a '+Math.round(sink)+' m/s de descida');return;}
+      if(Math.abs(e.phi)>40*DEG||e.theta<-14*DEG){this.crash('Bateu no solo em atitude insegura');return;}
       if(!gearOK){
-        if(hs>120||sink>6){this.crash('Gear-up impact');return;}
-        if(this.isTwin()){this.damage('engineL',0.55,'Belly landing');this.damage('engineR',0.55,'Belly landing');}
-        else this.damage('engine',0.55,'Belly landing');
-        this.damage('lwing',0.3,'Belly landing');this.damage('rwing',0.3,'Belly landing');
+        if(hs>120||sink>6){this.crash('Impacto sem trem de pouso');return;}
+        if(this.isTwin()){this.damage('engineL',0.55,'Pouso de barriga');this.damage('engineR',0.55,'Pouso de barriga');}
+        else this.damage('engine',0.55,'Pouso de barriga');
+        this.damage('lwing',0.3,'Pouso de barriga');this.damage('rwing',0.3,'Pouso de barriga');
       }
-      if(sink>PHYS.hardSink){this.damage('gear',(sink-PHYS.hardSink)*0.14,'Hard landing');this.damage(e.phi>0?'rwing':'lwing',(sink-PHYS.hardSink)*0.06,'Hard landing');}
-      if(Math.abs(e.phi)>13*DEG)this.damage(e.phi>0?'rwing':'lwing',0.3,'Wing strike');
-      if(!paved&&hs>50)this.damage('gear',0.45,'Rough-field touchdown');
+      if(sink>PHYS.hardSink){this.damage('gear',(sink-PHYS.hardSink)*0.14,'Pouso duro');this.damage(e.phi>0?'rwing':'lwing',(sink-PHYS.hardSink)*0.06,'Pouso duro');}
+      if(Math.abs(e.phi)>13*DEG)this.damage(e.phi>0?'rwing':'lwing',0.3,'Choque de asa');
+      if(!paved&&hs>50)this.damage('gear',0.45,'Toque fora da pista');
       this.shake=Math.min(1.2,this.shake+sink*0.1);
       if(this.airTime>4){
-        const rating=!paved?'Off runway':sink<1.5?'Smooth':sink<3?'Good':sink<PHYS.hardSink?'Firm':'Hard';
+        const rating=!paved?'Fora da pista':sink<1.5?'Suave':sink<3?'Bom':sink<PHYS.hardSink?'Firme':'Duro';
         this.lastLanding={sink,rating,paved,gear:gearOK};this.emit('touchdown',this.lastLanding);
       }
       this.onGround=true;
@@ -609,7 +620,7 @@ class Flight{
     const vy=Math.max(this.vel[1],(ground-this.world.height(x-fwd[0]*3,z-fwd[2]*3))*gs/3);
     this.vel=[fwd[0]*gs,Math.max(0,vy),fwd[2]*gs];
     this.pos[1]=Math.max(this.pos[1],ground+clearance);
-    if(!paved&&gs>25){this.shake=Math.max(this.shake,0.35);this.damage('gear',0.015*dt*gs/25,'Rough ground');}
+    if(!paved&&gs>25){this.shake=Math.max(this.shake,0.35);this.damage('gear',0.015*dt*gs/25,'Solo irregular');}
     else if(gs>10)this.shake=Math.max(this.shake,gs*0.0008);
     // ground crew repairs a stopped aircraft on the apron or runway
     if(paved&&Math.abs(gs)<0.5&&this.worst()<1&&this.throttle<0.1){

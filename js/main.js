@@ -175,11 +175,12 @@ class Game{
       master:0.8,engine:0.8,warn:0.7,touch:mobile,start:'runway',mode:'free',mission:'intercept',difficulty:'normal'};
     try{
       const saved=JSON.parse(localStorage.getItem(SAVE_KEY)||localStorage.getItem('mac-settings-v1')||'{}');
-      Object.assign(this.settings,saved);
+      if(saved&&typeof saved==='object')Object.assign(this.settings,saved);
       // Migrate legacy boolean assist → level
-      if(saved.assistLevel==null&&typeof saved.assist==='boolean')
+      if(saved&&saved.assistLevel==null&&typeof saved.assist==='boolean')
         this.settings.assistLevel=saved.assist?(mobile?'high':'low'):'off';
     }catch(_){}
+    this.sanitizeSettings(mobile);
     this.canvas=$('gl');
     this.R=new Renderer(this.canvas,this.settings.quality!=='low');
     this.world=new World(this.R);
@@ -207,7 +208,11 @@ class Game{
     this.combat=new CombatSystem(this.world);
     this.missileQueued=false;this.resultTimer=0;
     this.progress={unlocked:1,best:{},totalScore:0};
-    try{Object.assign(this.progress,JSON.parse(localStorage.getItem('mac-progress-v1')||'{}'));}catch(_){}
+    try{
+      const savedProgress=JSON.parse(localStorage.getItem('mac-progress-v1')||'{}');
+      if(savedProgress&&typeof savedProgress==='object')Object.assign(this.progress,savedProgress);
+    }catch(_){}
+    this.sanitizeProgress();
     // Stage A measurement: lightweight counters always on; the overlay is
     // only built with ?perf=1 so the normal experience is untouched.
     this.perf={frameMs:16.7,worstMs:0,worstCur:0,worstTimer:0,worstShown:0,worstShownAge:0,overlay:null,overlayTimer:0,
@@ -224,10 +229,39 @@ class Game{
     this.applySettings();this.bindUI();this.resize();this.show('menu');
     addEventListener('resize',()=>this.resize());
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='flying')this.pause();});
-    this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('The graphics context was lost. Reload the page to continue.');});
+    this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('O contexto gráfico foi perdido. Recarregue a página para continuar.');});
     requestAnimationFrame(t=>this.frame(t));
   }
   def(){return AIRCRAFT[this.settings.aircraft]||AIRCRAFT.kestrel;}
+  // A corrupt/legacy save must never break startup or unlock everything:
+  // every persisted value is validated back into its legal range.
+  sanitizeSettings(mobile){
+    const s=this.settings;
+    const pick=(v,list,fallback)=>list.includes(v)?v:fallback;
+    const num=(v,lo,hi,fallback)=>Number.isFinite(+v)&&v!==null&&v!==''?clamp(+v,lo,hi):fallback;
+    s.aircraft=pick(s.aircraft,Object.keys(AIRCRAFT),'kestrel');
+    s.quality=pick(s.quality,Object.keys(QUALITY),mobile?'medium':'high');
+    s.time=pick(s.time,Object.keys(ENV),'day');
+    s.turbulence=pick(s.turbulence,['off','light','heavy'],'light');
+    s.assistLevel=pick(s.assistLevel,['off','low','high'],mobile?'high':'low');
+    s.sensitivity=num(s.sensitivity,0.5,1.5,1);
+    s.master=num(s.master,0,1,0.8);s.engine=num(s.engine,0,1,0.8);s.warn=num(s.warn,0,1,0.7);
+    s.faults=!!s.faults;s.invert=!!s.invert;
+    s.touch=typeof s.touch==='boolean'?s.touch:!!mobile;
+    s.start=pick(s.start,['runway','air'],'runway');
+    s.mode=pick(s.mode,['free','mission'],'free');
+    s.mission=MISSIONS.some(m=>m.id===s.mission)?s.mission:MISSIONS[0].id;
+    s.difficulty=pick(s.difficulty,Object.keys(COMBAT_DIFF),'normal');
+  }
+  sanitizeProgress(){
+    const p=this.progress;
+    p.unlocked=Number.isFinite(+p.unlocked)?clamp(Math.floor(+p.unlocked),1,MISSIONS.length):1;
+    p.totalScore=Number.isFinite(+p.totalScore)&&+p.totalScore>0?Math.floor(+p.totalScore):0;
+    const best={};
+    if(p.best&&typeof p.best==='object')
+      for(const m of MISSIONS)if(Number.isFinite(+p.best[m.id])&&+p.best[m.id]>0)best[m.id]=Math.floor(+p.best[m.id]);
+    p.best=best;
+  }
   model(){return this.modelFor(this.settings.aircraft);}
   modelFor(k){return this.models[k]||(this.models[k]=buildAircraft(this.R,AIRCRAFT[k]||AIRCRAFT.kestrel));}
   save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(this.settings));}catch(_){}}
@@ -271,7 +305,7 @@ class Game{
     click('btnControls',()=>this.openPanel('controls'));
     click('btnPauseSettings',()=>this.openPanel('settings'));
     click('btnPauseControls',()=>this.openPanel('controls'));
-    for(const b of document.querySelectorAll('.back'))b.addEventListener('click',()=>this.show(this.state==='paused'?'pause':'menu'));
+    for(const b of document.querySelectorAll('.back'))b.addEventListener('click',e=>{this.show(this.state==='paused'?'pause':'menu');e.currentTarget.blur();});
     click('btnResume',()=>this.resume());
     click('btnRestart',()=>this.combat.mission?this.startMission(this.combat.mission.id):this.startFlight(this.settings.start));
     click('btnCrashRestart',()=>this.startFlight(this.settings.start));
@@ -288,7 +322,7 @@ class Game{
       const i=MISSIONS.findIndex(m=>m.id===this.settings.mission);
       const next=MISSIONS[Math.min(i+1,MISSIONS.length-1)];
       this.settings.mission=next.id;this.save();this.startMission(next.id);});
-    click('btnResultFree',()=>this.startFlight('air'));
+    click('btnResultFree',()=>{this.setMode('free');this.startFlight('air');});
     click('btnResultMain',()=>this.toMenu());
     $('selDifficulty').addEventListener('change',e=>{
       this.settings.difficulty=e.target.value;this.save();this.renderMissionList();});
@@ -306,14 +340,14 @@ class Game{
     press('btnAirbrake',()=>this.action('airbrake'));
     press('btnFull',()=>this.fullscreen());
     // DO NOT re-bind btnTouchCam / btnTouchGear / btnTouchBrake here.
-    for(const card of document.querySelectorAll('[data-plane]'))card.addEventListener('click',()=>{this.pickAircraft(card.dataset.plane);});
+    for(const card of document.querySelectorAll('[data-plane]'))card.addEventListener('click',e=>{this.pickAircraft(card.dataset.plane);e.currentTarget.blur();});
     this.pickAircraft(this.settings.aircraft);
     for(const el of document.querySelectorAll('[data-set]')){
       const k=el.dataset.set;
       if(el.type==='checkbox')el.checked=!!this.settings[k];else el.value=this.settings[k];
       el.addEventListener('input',()=>{
         this.settings[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;
-        this.applySettings();if(k==='quality'){this.scale=1;this.resize();}
+        this.applySettings();if(k==='quality'){this.scale=1;this.slow=0;this.particleCap=500;if(this.combat)this.combat.perfCap=5;this.resize();}
       });
     }
   }
@@ -332,16 +366,16 @@ class Game{
       const locked=i>=this.progress.unlocked;
       const best=this.progress.best[m.id];
       b.innerHTML=`<b>${m.name}</b><span>${locked?'🔒 Complete a anterior':
-        best?'Recorde: '+best+' pts':'Objetivo: '+m.kills+' abates'}</span>`;
+        best?'Recorde: '+best+' pts':'Objetivo: neutralizar '+m.kills}</span>`;
       b.disabled=locked;
       b.setAttribute('aria-pressed',this.settings.mission===m.id);
-      b.addEventListener('click',()=>{this.settings.mission=m.id;this.save();this.renderMissionList();});
+      b.addEventListener('click',e=>{this.settings.mission=m.id;this.save();this.renderMissionList();e.currentTarget.blur();});
       list.appendChild(b);
     });
     $('selDifficulty').value=this.settings.difficulty||'normal';
     const m=MISSIONS.find(x=>x.id===this.settings.mission)||MISSIONS[0];
     $('missionInfo').textContent=(this.progress.totalScore?'Pontos totais: '+this.progress.totalScore+' · ':'')+m.desc+
-      ' FIRE (segurar) = canhão · SEC/T = míssil após travar · TGT/Tab = trocar alvo.';
+      ' FOGO (segurar) = canhão · MÍSSIL/T = lançar após travar · ALVO/Tab = trocar alvo.';
   }
   saveProgress(){try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}}
   pickAircraft(k){
@@ -358,12 +392,13 @@ class Game{
     try{
       if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});return;}
       const p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();
-      if(!p){this.toast('Full screen is not available here');return;}
-      p.then(()=>{try{screen.orientation.lock('landscape').catch(()=>{});}catch(_){}}).catch(()=>this.toast('Full screen is not available here'));
-    }catch(_){this.toast('Full screen is not available here');}
+      if(!p){this.toast('Tela cheia indisponível aqui');return;}
+      p.then(()=>{try{screen.orientation.lock('landscape').catch(()=>{});}catch(_){}}).catch(()=>this.toast('Tela cheia indisponível aqui'));
+    }catch(_){this.toast('Tela cheia indisponível aqui');}
   }
   startMission(id){
     const idx=MISSIONS.findIndex(m=>m.id===id);
+    if(idx<0){this.toast('Missão desconhecida',2.5);return;}
     if(idx>=this.progress.unlocked){this.toast('Missão bloqueada — complete a anterior',2.5);return;}
     this.settings.mission=id;this.settings.mode='mission';this.save();
     this.startFlight('air',id);
@@ -379,20 +414,26 @@ class Game{
       this.combat.startMission(missionId,this.settings.difficulty,this.flight);
     }else this.combat.startFree();
     this.missileQueued=false;this.resultTimer=0;
+    // Shell-side per-run state: assist smoothing, particle emitters, camera
+    // lag and warning beeps must not leak from the previous flight.
+    this.assist.reset();this.emitAcc={};this.smokeAcc=0;this.contrailTick=false;
+    this.camVel=null;this._prevIas=undefined;
+    if(this.sound){this.sound._prevRpm=null;this.sound.resetWarnings();}
+    this.scale=1;this.slow=0;this.particleCap=500;if(this.combat)this.combat.perfCap=5;this.resize();
     this.input.release();this.input.setThrottle(missionId?0.8:where==='air'?0.7:0);
     this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;
     this.particles=[];this.debris=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
     this.chaseQ=this.flight.q.slice();
     this.objectives=[
-      {t:'Take off',done:where==='air',test:f=>!f.onGround&&f.pos[1]>WORLD.fieldY+20},
-      {t:'Raise the landing gear',done:where==='air',test:f=>!f.onGround&&!f.gearDown},
-      {t:'Climb through 5,000 ft',done:false,test:f=>f.pos[1]*3.281>5000},
-      {t:'Fly a 60° banked turn',done:false,test:f=>!f.onGround&&Math.abs(Q.toEuler(f.q).phi)>58*DEG},
-      {t:'Land and stop on the runway',done:false,test:(f,o)=>o.slice(0,1)[0].done&&f.onGround&&f.tas<1&&f.lastLanding&&f.lastLanding.paved&&this.world.onRunway(f.pos[0],f.pos[2])}];
+      {t:'Decole',done:where==='air',test:f=>!f.onGround&&f.pos[1]>WORLD.fieldY+20},
+      {t:'Recolha o trem de pouso',done:where==='air',test:f=>!f.onGround&&!f.gearDown},
+      {t:'Suba acima de 5.000 ft',done:false,test:f=>f.pos[1]*3.281>5000},
+      {t:'Faça uma curva inclinada de 60°',done:false,test:f=>!f.onGround&&Math.abs(Q.toEuler(f.q).phi)>58*DEG},
+      {t:'Pouse e pare na pista',done:false,test:(f,o)=>o.slice(0,1)[0].done&&f.onGround&&f.tas<1&&f.lastLanding&&f.lastLanding.paved&&this.world.onRunway(f.pos[0],f.pos[2])}];
     this.renderMission();
     this.sound.start();this.show(null);
     this.toast(missionId?this.combat.mission.name+' — '+this.combat.objectiveText():
-      where==='air'?'Air start: 3 NM south of the runway, heading north':'Cleared for take-off. Raise throttle to 100%, pull back at 150 kt.',6);
+      where==='air'?'Início no ar: 3 NM ao sul da pista, rumo norte':'Decolagem liberada. Acelerador a 100%, puxe a 150 kt.',6);
     if(document.activeElement)document.activeElement.blur();
   }
   renderMission(){
@@ -402,11 +443,19 @@ class Game{
       return;
     }
     const next=this.objectives.find(o=>!o.done);
-    $('mission').textContent=next?`${this.objectives.filter(o=>o.done).length+1}/${this.objectives.length}  ${next.t}`:'Mission complete. Free flight.';
+    $('mission').textContent=next?`${this.objectives.filter(o=>o.done).length+1}/${this.objectives.length}  ${next.t}`:'Objetivos concluídos. Voo livre.';
   }
-  pause(){if(this.state!=='flying')return;this.state='paused';this.input.release();this.show('pause');}
+  pause(){if(this.state!=='flying')return;this.state='paused';this.missileQueued=false;this.input.release();this.show('pause');}
   resume(){this.state='flying';this.last=performance.now();this.acc=0;this.sound.start();this.show(null);if(document.activeElement)document.activeElement.blur();}
-  toMenu(){this.state='menu';this.input.release();this.combat.startFree();this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];this.setMode(this.settings.mode||'free');this.show('menu');}
+  toMenu(){
+    this.state='menu';this.input.release();this.combat.startFree();
+    this.missileQueued=false;this.resultTimer=0;this.crashTimer=0;this.toastTimer=0;
+    $('toast').classList.remove('show');
+    this.assist.reset();this.emitAcc={};this.smokeAcc=0;this.contrailTick=false;
+    this.camVel=null;this._prevIas=undefined;this.cineSpot=null;this.acc=0;
+    this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];
+    this.setMode(this.settings.mode||'free');this.show('menu');
+  }
   action(a){
     const f=this.flight;
     if(a==='pause'){if(this.state==='flying')this.pause();else if(this.state==='paused')this.resume();return;}
@@ -414,7 +463,7 @@ class Game{
     if(a==='camera'){
       this.from={off:this.cam.off.slice(),q:this.cam.q.slice(),fov:this.cam.fov};this.blend=0;
       this.camMode=(this.camMode+1)%3;this.input.look.yaw=this.input.look.pitch=0;this.cineSpot=null;
-      this.toast(['Cockpit view','Chase view','Cinematic view'][this.camMode],1.5);
+      this.toast(['Câmera: cockpit','Câmera: perseguição','Câmera: cinema'][this.camMode],1.5);
     }else if(a==='gear')f.toggleGear();
     else if(a==='airbrake')f.airbrake=!f.airbrake;
     else if(a==='recenter'){this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;}
@@ -458,11 +507,13 @@ class Game{
         this.toast(d.owner==='player'?'Míssil lançado!':'Míssil inimigo lançado!',2);
       }else if(ev.type==='missileDenied'){
         this.toast(d.reason==='ammo'?'Sem mísseis':d.reason==='lock'?
-          'Trave o alvo antes de lançar':'Aguarde o lançador',1.6);
+          'Trave o alvo antes de lançar':d.reason==='pool'?'Lançador ocupado':'Aguarde o lançador',1.6);
         this.sound.beep(220,0.08,0.4,'square');
+      }else if(ev.type==='poolFull'){
+        this.toast('Canhão saturado — aguarde um instante',1.6);
       }else if(ev.type==='lock'){
         if(this.sound.lockTone)this.sound.lockTone(true);
-        this.toast('ALVO TRAVADO — SEC/T para lançar',1.8);
+        this.toast('ALVO TRAVADO — MÍSSIL/T para lançar',1.8);
       }else if(ev.type==='lockLost'){if(this.sound.lockTone)this.sound.lockTone(false);}
       else if(ev.type==='impact'){
         this.burst(d.pos,9,[1,0.72,0.25,0.95],34,0.45,0.34,'damage',2);
@@ -523,7 +574,7 @@ class Game{
     $('resultBody').innerHTML=
       `${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}<br>`+
       `${sum.reason||''}<br>`+
-      `Pontos: <b>${sum.score}</b> · Abates: ${sum.kills}/${c.mission.kills}<br>`+
+      `Pontos: <b>${sum.score}</b> · Neutralizados: ${sum.kills+(sum.neutralized||0)}/${c.mission.kills} (abates: ${sum.kills})<br>`+
       `Precisão do canhão: ${acc}% (${sum.hits}/${sum.shots}) · Mísseis: ${sum.missiles}<br>`+
       `Tempo: ${Math.floor(sum.time/60)}:${String(Math.floor(sum.time%60)).padStart(2,'0')}`;
     const i=MISSIONS.findIndex(m=>m.id===c.mission.id);
@@ -543,7 +594,7 @@ class Game{
     const f=this.flight;
     for(const ev of f.events.splice(0)){
       if(ev.type==='damage'){
-        if(ev.data.amount>0.03){this.sound.thump(ev.data.amount*2);this.toast(`${ev.data.why}: ${DAMAGE_LABEL[ev.data.part]} damaged`);this.flash();}
+        if(ev.data.amount>0.03){this.sound.thump(ev.data.amount*2);this.toast(`${ev.data.why}: ${DAMAGE_LABEL[ev.data.part]} danificado`);this.flash();}
       }else if(ev.type==='damageState'){
         // Classification only: announce a zone reaching critical/failed once.
         if(!f.crashed&&(ev.data.to==='critical'||ev.data.to==='failed')){
@@ -553,15 +604,15 @@ class Game{
       }else if(ev.type==='detach'){
         this.spawnDebris(ev.data.piece);
         if(this.sound.tear)this.sound.tear();
-        this.toast(`${DAMAGE_LABEL[ev.data.zone]} separated`);this.flash();
+        this.toast(`${DAMAGE_LABEL[ev.data.zone]} se soltou`);this.flash();
       }else if(ev.type==='fire'){
-        if(ev.data.on){this.toast(`FIRE: ${DAMAGE_LABEL[ev.data.zone]}`);this.flash();
+        if(ev.data.on){this.toast(`FOGO: ${DAMAGE_LABEL[ev.data.zone]}`);this.flash();
           if(this.sound.fireAlarm)this.sound.fireAlarm();}
-        else this.toast(`Fire out: ${DAMAGE_LABEL[ev.data.zone]}`);
+        else this.toast(`Fogo apagado: ${DAMAGE_LABEL[ev.data.zone]}`);
       }else if(ev.type==='crash'){this.sound.thump(1.4);this.flash();this.crashTimer=1.8;this.camMode=1;this.blend=1;}
-      else if(ev.type==='touchdown'){this.sound.thump(0.25+ev.data.sink*0.1);this.toast(`Touchdown: ${ev.data.rating} (${Math.round(ev.data.sink*196.85)} ft/min)`,5);}
-      else if(ev.type==='gear'){this.sound.thump(0.3);this.toast(ev.data?'Gear down':'Gear up',1.5);}
-      else if(ev.type==='msg'){this.toast(ev.data);if(ev.data.indexOf('repaired')>=0)this.debris=[];}
+      else if(ev.type==='touchdown'){this.sound.thump(0.25+ev.data.sink*0.1);this.toast(`Toque: ${ev.data.rating} (${Math.round(ev.data.sink*196.85)} ft/min)`,5);}
+      else if(ev.type==='gear'){this.sound.thump(0.3);this.toast(ev.data?'Trem baixado':'Trem recolhido',1.5);}
+      else if(ev.type==='msg'){this.toast(ev.data);if(ev.data.indexOf('reparada')>=0)this.debris=[];}
     }
   }
   flash(){const e=$('flash');e.classList.remove('go');void e.offsetWidth;e.classList.add('go');}
@@ -630,7 +681,7 @@ class Game{
     }
     let changed=false;
     for(const o of this.combat.mission?[]:this.objectives){ // free-flight objectives only
-      if(!o.done&&!f.crashed&&o.test(f,this.objectives)){o.done=true;changed=true;this.toast('Objective complete: '+o.t);}
+      if(!o.done&&!f.crashed&&o.test(f,this.objectives)){o.done=true;changed=true;this.toast('Objetivo concluído: '+o.t);}
     }
     if(changed)this.renderMission();
     if(this.crashTimer>0){this.crashTimer-=dt;
@@ -1044,12 +1095,15 @@ class Game{
         if(this.cam.cockpit&&this.instTimer<=0){this.cockpit.refresh(f,this.world,warn);this.instTimer=1/15;}
         this.sound.warn(warn.pull?'pull':warn.stall?'stall':this.combat.threat>=2?'threat':f.fireLevel()>0.05?'fire':warn.gear?'gear':f.worst()<0.5?'damage':null,this.time);
         $('btnGear').classList.toggle('on',f.gearDown);$('btnAirbrake').classList.toggle('on',f.airbrake);
+        $('btnGear').setAttribute('aria-pressed',f.gearDown);
+        $('btnAirbrake').setAttribute('aria-pressed',!!f.airbrake);
         const tg=$('btnTouchGear'),tb=$('btnTouchBrake');
-        if(tg)tg.classList.toggle('on',f.gearDown);if(tb)tb.classList.toggle('on',!!f.airbrake);
+        if(tg){tg.classList.toggle('on',f.gearDown);tg.setAttribute('aria-pressed',f.gearDown);}
+        if(tb){tb.classList.toggle('on',!!f.airbrake);tb.setAttribute('aria-pressed',!!f.airbrake);}
         const thrPct=Math.round(this.input.throttle*100);
         const boostOn=!!f.boosting;
         $('thrFill').style.height=thrPct+'%';
-        $('thrText').textContent=boostOn?'BOOST':thrPct+(this.input.throttle>0.85?' AB':'');
+        $('thrText').textContent=boostOn?'TURBO':thrPct+(this.input.throttle>0.85?' PC':'');
         const bb=$('btnBoost');if(bb)bb.classList.toggle('on',boostOn);
         this.adapt(dt);
       }else this.hud.clear();
@@ -1061,14 +1115,14 @@ class Game{
           this.perf.overlayTimer=0.25;
           const c=countParticles(this.particles),caps=particleCaps(this.particleCap);
           this.perf.overlay.textContent=
-            `FPS ${this.fps.toFixed(0)}  frame ${this.perf.frameMs.toFixed(1)}ms  worst ${this.perf.worstShown.toFixed(1)}ms\n`+
-            `scale ${this.scale.toFixed(2)}  quality ${this.settings.quality}\n`+
-            `enemies ${this.combat.enemies.length} proj ${this.combat.projectiles.filter(x=>x.active).length} msl ${this.combat.missiles.filter(x=>x.active).length}\n`+
-            `particles ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
-            `  damage ${c.damage}/${caps.damage}  vapour ${c.vapour}/${caps.vapour}  contrail ${c.contrail}/${caps.contrail}`;
+            `FPS ${this.fps.toFixed(0)}  quadro ${this.perf.frameMs.toFixed(1)}ms  pior ${this.perf.worstShown.toFixed(1)}ms\n`+
+            `escala ${this.scale.toFixed(2)}  qualidade ${this.settings.quality}\n`+
+            `inimigos ${this.combat.enemies.length} proj ${this.combat.projectiles.filter(x=>x.active).length} mísseis ${this.combat.missiles.filter(x=>x.active).length}\n`+
+            `partículas ${c.total}/${caps.damage+caps.vapour+caps.contrail}`+
+            `  dano ${c.damage}/${caps.damage}  vapor ${c.vapour}/${caps.vapour}  rastro ${c.contrail}/${caps.contrail}`;
         }
       }
-    }catch(err){console.error(err);this.fatal('Simulator error: '+err.message);}
+    }catch(err){console.error(err);this.fatal('Erro no simulador: '+err.message);}
   }
   // Adaptive performance: drop resolution, then trees/particles under sustained low FPS.
   // Restores gradually when the frame rate recovers (mobile-friendly).
@@ -1084,7 +1138,7 @@ class Game{
         this.q={...this.q,trees:false,puffs:Math.min(this.q.puffs||4,3)};
         this.particleCap=180;
       }
-    }else if(this.fps>48&&this.scale<1&&this.slow<=0){
+    }else if(this.fps>48&&this.slow<=0&&(this.scale<1||this.particleCap<500)){
       // Cautious recovery
       this.scale=Math.min(1,this.scale+0.05);
       this.resize();
@@ -1117,6 +1171,6 @@ addEventListener('DOMContentLoaded',()=>{
         const restore=data=>{if(data&&data.flight){g.startFlight('runway');Object.assign(g.flight,data.flight);g.flight.prev={pos:g.flight.pos.slice(),q:g.flight.q.slice()};g.input.setThrottle(g.flight.throttle);g.pause();}};
         if(hot.ready)hot.ready(restore);else restore(hot.data);
       }
-    }catch(err){console.error(err);const e=$('error');e.textContent='Could not start the simulator: '+err.message;e.hidden=false;$('loading').hidden=true;}
+    }catch(err){console.error(err);const e=$('error');e.textContent='Não foi possível iniciar o simulador: '+err.message;e.hidden=false;$('loading').hidden=true;}
   },30));
 });

@@ -139,7 +139,7 @@ class CombatSystem{
     this.shots=0;this.hits=0;this.cannonHits=0;this.missilesFired=0;
     this.wave=0;this.spawnTimer=1.0;this.missionTime=0;this.endReason='';
     this.waypoints=[];this.waypointIdx=0;
-    this.threat=0;this.acc=0;this.collisionCd=0;this.reinforceTimer=0;
+    this.threat=0;this.acc=0;this.collisionCd=0;this.reinforceTimer=0;this.poolWarnAt=-99;
   }
   startFree(){
     this.mission=null;this.state='idle';
@@ -175,7 +175,7 @@ class CombatSystem{
     if(this.state==='failed')return 'Missão falhou';
     let s=`Neutralizados ${this.kills+this.neutralized}/${m.kills}`;
     if(m.waves>1)s+=` · Onda ${Math.min(this.wave,m.waves)}/${m.waves}`;
-    if(m.type==='patrol')s+=` · Pontos ${Math.min(this.waypointIdx,this.waypoints.length)}/${this.waypoints.length}`;
+    if(m.type==='patrol')s+=` · Marcos ${Math.min(this.waypointIdx,this.waypoints.length)}/${this.waypoints.length}`;
     if(m.time>0){const left=Math.max(0,m.time-this.missionTime);
       s+=` · ${Math.floor(left/60)}:${String(Math.floor(left%60)).padStart(2,'0')}`;}
     return s;
@@ -188,10 +188,15 @@ class CombatSystem{
     // Scalable pressure: never exceed difficulty cap, the shell's adaptive
     // performance cap, or the hard pool ceiling.
     const cap=Math.min(MAX_ENEMIES,diff.aliveCap||4,this.perfCap||5);
-    count=Math.min(count,Math.max(0,cap-this.aliveEnemies().length));
+    // The pool ceiling counts dead-but-falling aircraft too (spawnEnemy
+    // refuses them); sizing the wave only by living enemies consumed the
+    // wave and announced hostiles that never spawned.
+    const poolFree=MAX_ENEMIES-this.enemies.filter(e=>e.state!=='gone').length;
+    count=Math.min(count,Math.max(0,cap-this.aliveEnemies().length),Math.max(0,poolFree));
     if(count<=0){this.wave--;return 0;} // cap full: do not consume the wave
     const fwd=Q.rot(player.q,[0,0,-1]);
     const side=Q.rot(player.q,[1,0,0]);
+    let spawned=0;
     for(let i=0;i<count;i++){
       const type=(this.wave+i)%2?'vanta':'kestrel';
       const dist=3300+i*520; // merge in seconds, not half a minute
@@ -200,9 +205,11 @@ class CombatSystem{
       pos[1]=clamp(player.pos[1]+(i%2?260:-140),650,4200);
       pos[1]=Math.max(pos[1],this.world.height(pos[0],pos[2])+520);
       const heading=Math.atan2(player.pos[0]-pos[0],-(player.pos[2]-pos[2]));
-      this.spawnEnemy(type,pos,heading,228);
+      if(this.spawnEnemy(type,pos,heading,228))spawned++;
     }
-    if(count>0)this.emit('wave',{wave:this.wave,count});
+    if(!spawned){this.wave--;return 0;}
+    this.emit('wave',{wave:this.wave,count:spawned});
+    return spawned;
   }
   spawnEnemy(type,pos,heading,speed){
     if(this.enemies.filter(e=>e.state!=='gone').length>=MAX_ENEMIES)return null;
@@ -231,10 +238,17 @@ class CombatSystem{
   cycleTarget(player){
     const alive=this.aliveEnemies();
     if(!alive.length){this.clearLock();return null;}
+    const previous=this.selected;
     let idx=alive.indexOf(this.selected);
     idx=(idx+1)%alive.length;
     this.selected=alive[idx];
-    this.lockProgress=Math.min(this.lockProgress,0.35);
+    if(this.selected!==previous){
+      // A completed lock belongs to the old target: clear it immediately so
+      // a missile pressed in the same frame cannot launch at the old one.
+      this.lockProgress=Math.min(this.lockProgress,0.35);
+      this.lockTarget=this.selected;
+      this.lockState=this.lockProgress>0.04?'acquiring':'none';
+    }
     this.emit('targetSelect',{enemy:this.selected});
     return this.selected;
   }
@@ -248,7 +262,7 @@ class CombatSystem{
       const fwd=Q.rot(player.q,[0,0,-1]);let best=null,bestScore=1e9;
       for(const e of alive){
         const rel=V.sub(e.flight.pos,player.pos),d=V.len(rel);
-        if(d>11000)continue;
+        if(d<1||d>11000)continue; // d=0 would make the score NaN
         const ang=Math.acos(clamp(V.dot(V.mul(rel,1/d),fwd),-1,1));
         const score=ang*3+d/11000;
         if(score<bestScore){bestScore=score;best=e;}
@@ -301,6 +315,9 @@ class CombatSystem{
     // Heat: sustained fire overheats, forcing short bursts (arcade pacing).
     this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.3:0.38),0,1);
     if(this.overheated&&this.cannonHeat<0.35)this.overheated=false;
+    // After the mission ends the summary is already fixed: weapons must not
+    // keep firing (or changing accuracy) during the result window.
+    if(this.mission&&this.state!=='active')return;
     if(controls.fire&&!player.crashed){
       while(this.cannonTimer<=0){
         this.cannonTimer+=1/11;                       // ~660 rounds/min (original cadence/ammo/heat rule)
@@ -312,6 +329,9 @@ class CombatSystem{
           if(this.cannonHeat>=1)this.overheated=true;
           this.muzzle=1;
           this.emit('shot',{owner:'player'});
+        }else if(this.time-this.poolWarnAt>2){
+          // Projectile pool exhausted: say so instead of eating the shot.
+          this.poolWarnAt=this.time;this.emit('poolFull',{what:'cannon'});
         }
       }
     }else if(this.cannonTimer<0)this.cannonTimer=0;
@@ -320,7 +340,7 @@ class CombatSystem{
          &&this.missileAmmo>0&&this.missileTimer<=0){
         if(this.launchMissile('player',player,this.lockTarget)){
           this.missileAmmo--;this.missilesFired++;this.missileTimer=0.9;
-        }
+        }else this.emit('missileDenied',{reason:'pool'});
       }else{
         this.emit('missileDenied',{reason:this.missileAmmo<=0?'ammo':
           this.lockState!=='locked'?'lock':'cooldown'});
@@ -617,8 +637,8 @@ class CombatSystem{
       if(this.mission.time>0&&this.missionTime>this.mission.time)
         this.failMission('Tempo esgotado.');
       if(player.crashed)this.failMission('Aeronave perdida: '+player.crashReason);
-      // Patrol waypoints.
-      if(this.mission.type==='patrol'&&this.waypointIdx<this.waypoints.length){
+      if(this.state!=='active'){/* ended this tick: no waypoint/wave credit */}
+      else if(this.mission.type==='patrol'&&this.waypointIdx<this.waypoints.length){
         const wp=this.waypoints[this.waypointIdx];
         if(V.len(V.sub(player.pos,wp))<540){
           this.waypointIdx++;this.score+=300;
@@ -742,7 +762,7 @@ class CombatSystem{
     });
   }
   summary(){
-    return {score:this.score,kills:this.kills,shots:this.shots,hits:this.hits,
+    return {score:this.score,kills:this.kills,neutralized:this.neutralized,shots:this.shots,hits:this.hits,
       accuracy:this.shots?Math.min(1,this.cannonHits/this.shots):0,missiles:this.missilesFired,
       time:this.missionTime,win:this.state==='complete',reason:this.endReason};
   }

@@ -21,6 +21,7 @@ class Input{
     this.on=()=>{};
     this.dom=dom;
     this._active={};
+    this._bindResets=[];
 
     const codes={
       KeyC:'camera',KeyG:'gear',Space:'pause',Escape:'pause',
@@ -28,7 +29,10 @@ class Input{
       KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target'
     };
     addEventListener('keydown',e=>{
-      if(e.target.closest&&e.target.closest('input,select,button'))return;
+      // Form fields keep their keys; a focused button only keeps Space/Enter
+      // (native activation) so flight keys still work after a menu click.
+      if(e.target.closest&&e.target.closest('input,select,textarea'))return;
+      if(e.target.closest&&e.target.closest('button')&&(e.code==='Space'||e.code==='Enter'))return;
       this.keys[e.code]=true;
       if(codes[e.code]&&!e.repeat){e.preventDefault();this.on(codes[e.code]);}
       else if(/^(Arrow|Key[WASDQEZXBFYT]|Shift|Control|Tab)/.test(e.code))e.preventDefault();
@@ -61,6 +65,9 @@ class Input{
       el.addEventListener('pointerup',stop);
       el.addEventListener('pointercancel',stop);
       el.addEventListener('lostpointercapture',stop);
+      // release() must forget the captured pointer id too, or a lost
+      // pointerup (UI hidden mid-touch) wedges the control forever.
+      this._bindResets.push(()=>{if(id!==null){id=null;handlers.up&&handlers.up({});}});
     };
 
     // LEFT stick — pitch / roll
@@ -139,7 +146,9 @@ class Input{
     // Camera look region
     const lookZone=dom.lookZone||dom.view;
     const pts=new Map();
+    this._lookPts=pts;
     let pinch=0;
+    this._resetPinch=()=>{pinch=0;};
     if(lookZone){
       lookZone.addEventListener('pointerdown',e=>{
         if(e.target.closest&&e.target.closest('button'))return;
@@ -194,6 +203,11 @@ class Input{
     if(this.dom.brake)this.dom.brake.classList.remove('on','pressed');
     if(this.dom.boost)this.dom.boost.classList.remove('on','pressed');
     if(this.dom.fire)this.dom.fire.classList.remove('on','pressed');
+    this.look.dragging=false;
+    if(this._bindResets)for(const r of this._bindResets)r();
+    if(this._lookPts)this._lookPts.clear();
+    if(this._resetPinch)this._resetPinch();
+    this._active={};
   }
 
   /**

@@ -1,0 +1,677 @@
+'use strict';
+/*
+ * Beta-final regression suite (no dependencies).
+ *
+ * Loads the real scripts in the order index.html declares them, inside a
+ * Node vm with DOM / WebGL / Canvas2D / WebAudio stubs, then exercises the
+ * real startup path: Game construction, first frame, first audio update,
+ * free flight and every mission, for both aircraft. It also pins the frozen
+ * weapon rules, the Stage A particle budget, the no-shared-uniform shader
+ * rule and per-run state reset.
+ *
+ * Run: node tests/run.js
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const scriptSrcs = [...indexHtml.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]);
+
+let passed = 0, failed = 0;
+const failures = [];
+function check(name, cond, detail) {
+  if (cond) { passed++; }
+  else { failed++; failures.push(name + (detail ? ' — ' + detail : '')); }
+}
+function eq(name, a, b) { check(name, a === b, `got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`); }
+function near(name, a, b, eps) { check(name, Math.abs(a - b) <= eps, `got ${a}, want ~${b}`); }
+
+// ---------------------------------------------------------------- stubs
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: (...c) => c.forEach(x => set.add(x)),
+    remove: (...c) => c.forEach(x => set.delete(x)),
+    toggle: (c, force) => { if (force === undefined) force = !set.has(c); force ? set.add(c) : set.delete(c); return force; },
+    contains: c => set.has(c),
+  };
+}
+function makeCtx2d() {
+  const grad = { addColorStop() {} };
+  return new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'createRadialGradient' || k === 'createLinearGradient') return () => grad;
+      if (k === 'measureText') return () => ({ width: 10 });
+      return () => {};
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+}
+function makeGL() {
+  const consts = {};
+  let nextConst = 1;
+  const programs = new Map();
+  const gl = new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (typeof k === 'string' && /^[A-Z][A-Z0-9_]+$/.test(k)) {
+        if (!(k in consts)) consts[k] = nextConst++;
+        return consts[k];
+      }
+      return () => {};
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  Object.assign(gl, {
+    createProgram: () => { const p = { shaders: [] }; programs.set(p, p); return p; },
+    createShader: type => ({ type, src: '' }),
+    shaderSource: (s, src) => { s.src = src; },
+    attachShader: (p, s) => p.shaders.push(s),
+    getShaderParameter: () => true,
+    getShaderInfoLog: () => '',
+    getProgramInfoLog: () => '',
+    getProgramParameter: (p, param) => {
+      const names = uniformOrAttribNames(p, param === gl.ACTIVE_UNIFORMS ? 'uniform' : 'attribute');
+      p._names = p._names || {};
+      p._names[param] = names;
+      return names.length;
+    },
+    getActiveUniform: (p, i) => ({ name: (p._names[gl.ACTIVE_UNIFORMS] || [])[i] }),
+    getActiveAttrib: (p, i) => ({ name: (p._names[gl.ACTIVE_ATTRIBUTES] || [])[i] }),
+    getUniformLocation: () => ({}),
+    getAttribLocation: (() => { let n = 0; return () => n++ % 4; })(),
+    createBuffer: () => ({}),
+    createTexture: () => ({}),
+  });
+  function uniformOrAttribNames(p, kind) {
+    const names = new Set();
+    for (const s of p.shaders) {
+      const re = new RegExp(kind + '\\s+(?:(?:lowp|mediump|highp)\\s+)?\\w+\\s+(\\w+)', 'g');
+      let m; while ((m = re.exec(s.src))) names.add(m[1]);
+    }
+    return [...names];
+  }
+  return gl;
+}
+let elSeq = 0;
+function makeElement(tag, id) {
+  const el = {
+    tagName: (tag || 'div').toUpperCase(), id: id || '', children: [],
+    style: {}, dataset: {}, hidden: false, disabled: false,
+    textContent: '', innerHTML: '', value: '', checked: false, type: '',
+    width: 300, height: 150, classList: makeClassList(), _listeners: {},
+    setAttribute(k, v) { this['_attr_' + k] = String(v); },
+    getAttribute(k) { return this['_attr_' + k]; },
+    addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); },
+    removeEventListener() {},
+    appendChild(c) { this.children.push(c); return c; },
+    blur() {}, focus() {}, click() { this.dispatch('click'); },
+    dispatch(type, ev) {
+      const e = Object.assign({ preventDefault() {}, currentTarget: this, target: this }, ev || {});
+      for (const fn of this._listeners[type] || []) fn(e);
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
+    setPointerCapture() {},
+    closest: () => null,
+    getContext(kind) {
+      if (kind === 'webgl' || kind === 'experimental-webgl') return this._gl || (this._gl = makeGL());
+      return this._2d || (this._2d = makeCtx2d());
+    },
+  };
+  elSeq++;
+  return el;
+}
+
+function makeWorld(savedSettings, savedProgress) {
+  const byId = {};
+  for (const m of indexHtml.matchAll(/ id="([^"]+)"/g)) {
+    if (!byId[m[1]]) byId[m[1]] = makeElement('div', m[1]);
+  }
+  // Tag/type/dataset fidelity for the controls bindUI reads.
+  for (const m of indexHtml.matchAll(/<(\w+)([^>]*?)>/g)) {
+    const attrs = m[2];
+    const id = (attrs.match(/ id="([^"]+)"/) || [])[1];
+    if (!id || !byId[id]) continue;
+    const el = byId[id];
+    el.tagName = m[1].toUpperCase();
+    el.type = (attrs.match(/ type="([^"]+)"/) || [])[1] || (m[1] === 'select' ? 'select-one' : '');
+    if (/\bhidden\b/.test(attrs)) el.hidden = true;
+  }
+  const dataPlane = [...indexHtml.matchAll(/data-plane="([^"]+)"/g)].map(m => {
+    const el = makeElement('button'); el.dataset.plane = m[1]; return el;
+  });
+  const dataSet = [...indexHtml.matchAll(/<(select|input)([^>]*?)data-set="([^"]+)"/g)].map(m => {
+    const el = makeElement(m[1]);
+    el.dataset.set = m[3];
+    el.type = (m[2].match(/ type="([^"]+)"/) || [])[1] || (m[1] === 'select' ? 'select-one' : 'text');
+    return el;
+  });
+  const backBtns = [...indexHtml.matchAll(/class="back[^"]*"/g)].map(() => makeElement('button'));
+  const store = {};
+  if (savedSettings !== undefined) store['mac-settings-v2'] = savedSettings;
+  if (savedProgress !== undefined) store['mac-progress-v1'] = savedProgress;
+  const listeners = {};
+  let rafCb = null;
+  const audioParam = () => ({ value: 1,
+    setValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { this.value = v; },
+    exponentialRampToValueAtTime(v) {
+      if (!(v > 0) || !(this.value > 0)) throw new Error('exponential ramp from/to <= 0');
+      this.value = v;
+    } });
+  class FakeAudioContext {
+    constructor() { this.currentTime = 0; this.sampleRate = 44100; this.destination = {}; }
+    resume() { return Promise.resolve(); }
+    createGain() { return { gain: audioParam(), connect() {} }; }
+    createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+    createBufferSource() { return { buffer: null, loop: false, connect() {}, start() {}, stop() {} }; }
+    createBiquadFilter() { return { type: '', frequency: audioParam(), Q: audioParam(), connect() {} }; }
+    createOscillator() { return { type: '', frequency: audioParam(), connect() {}, start() {}, stop() {} }; }
+  }
+  const sandbox = {
+    console, Math, JSON, Object, Array, Float32Array, Uint8Array, Map, Set, Promise,
+    setTimeout, clearTimeout,
+    innerWidth: 960, innerHeight: 440, devicePixelRatio: 2,
+    navigator: {},
+    location: { search: '' },
+    screen: { orientation: { lock: () => Promise.resolve() } },
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: true }),
+    localStorage: {
+      getItem: k => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+    },
+    requestAnimationFrame: cb => { rafCb = cb; return 1; },
+    addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    AudioContext: FakeAudioContext,
+    document: {
+      body: makeElement('body'),
+      documentElement: makeElement('html'),
+      activeElement: null,
+      hidden: false,
+      fullscreenElement: null,
+      getElementById: id => byId[id] || (byId[id] = makeElement('div', id)),
+      createElement: tag => makeElement(tag),
+      querySelectorAll: sel => sel === '[data-plane]' ? dataPlane
+        : sel === '[data-set]' ? dataSet
+        : sel === '.back' ? backBtns : [],
+      addEventListener: (type, fn) => { (listeners['doc:' + type] = listeners['doc:' + type] || []).push(fn); },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  for (const src of scriptSrcs) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), sandbox, { filename: src });
+  }
+  return { sandbox, byId, store, listeners, getRaf: () => rafCb };
+}
+
+function newGame(savedSettings, savedProgress) {
+  const w = makeWorld(savedSettings, savedProgress);
+  const game = vm.runInContext('new Game()', w.sandbox);
+  return { ...w, game };
+}
+function frames(game, n, dtMs) {
+  let t = game.last;
+  for (let i = 0; i < n; i++) { t += dtMs || 16.7; game.frame(t); }
+}
+const finite3 = v => Array.isArray(v) && v.every(Number.isFinite);
+
+// One shared Game for most checks: World construction is the expensive part
+// and reusing the shell also exercises run-to-run reset harder. A second,
+// corrupt-save Game is built near the end.
+const shared = newGame(JSON.stringify({ aircraft: 'kestrel', touch: true }),
+  JSON.stringify({ unlocked: 4, best: {}, totalScore: 0 }));
+
+// ------------------------------------------------------------ startup path
+{
+  const { game, sandbox } = shared;
+  eq('game starts in menu', game.state, 'menu');
+  check('menu visible', sandbox.document.getElementById('menu').hidden === false);
+  frames(game, 5);
+  check('first frames render without fatal', !game.dead);
+  // First audio update for both aircraft (spoolRate TDZ regression class).
+  for (const plane of ['kestrel', 'vanta']) {
+    game.pickAircraft(plane);
+    game.sound.start();
+    game.sound.update(game.flight, false, true);
+    game.sound.update(game.flight, true, true);
+    check(`audio update ok (${plane})`, !!game.sound.ctx);
+  }
+  check('no NaN in menu flight', finite3(game.flight.pos));
+}
+
+// ------------------------------------------------- free flight, both planes
+for (const plane of ['kestrel', 'vanta']) {
+  for (const where of ['runway', 'air']) {
+    const { game } = shared;
+    game.pickAircraft(plane);
+    game.startFlight(where);
+    eq(`free flight state (${plane}/${where})`, game.state, 'flying');
+    game.input.setThrottle(1);
+    frames(game, 180); // ~3 s
+    check(`flight stays finite (${plane}/${where})`, finite3(game.flight.pos) && finite3(game.flight.vel),
+      JSON.stringify(game.flight.pos));
+    check(`no fatal (${plane}/${where})`, !game.dead);
+    game.pause(); eq(`pause (${plane}/${where})`, game.state, 'paused');
+    frames(game, 3);
+    game.resume(); eq(`resume (${plane}/${where})`, game.state, 'flying');
+    game.toMenu(); eq(`back to menu (${plane}/${where})`, game.state, 'menu');
+    eq(`combat cleared at menu (${plane}/${where})`, game.combat.enemies.length, 0);
+    eq(`score cleared at menu (${plane}/${where})`, game.combat.score, 0);
+  }
+}
+
+// ------------------------------------------------------- every mission runs
+{
+  const { game, sandbox } = shared;
+  game.pickAircraft('vanta');
+  const missions = vm.runInContext('MISSIONS.map(m=>m.id)', sandbox);
+  eq('four missions', missions.length, 4);
+  for (const id of missions) {
+    game.startMission(id);
+    eq(`mission active (${id})`, game.combat.state, 'active');
+    check(`mission spawns hostiles (${id})`, game.combat.enemies.length > 0);
+    game.input.setThrottle(0.9);
+    frames(game, 180); // ~3 s of combat
+    check(`mission finite (${id})`, finite3(game.flight.pos) && !game.dead);
+    // Dirty every per-run counter, then retry: nothing may leak.
+    const c = game.combat;
+    c.score = 9999; c.kills = 3; c.neutralized = 2; c.shots = 50; c.hits = 20;
+    c.cannonHits = 20; c.missilesFired = 2; c.threat = 2; c.wave = 3;
+    c.cannonAmmo = 3; c.cannonHeat = 0.9; c.missileAmmo = 0;
+    game.startMission(id);
+    eq(`retry score reset (${id})`, c.score, 0);
+    eq(`retry kills reset (${id})`, c.kills + c.neutralized, 0);
+    eq(`retry shots reset (${id})`, c.shots + c.hits + c.cannonHits + c.missilesFired, 0);
+    eq(`retry threat reset (${id})`, c.threat, 0);
+    eq(`retry cannon reset (${id})`, c.cannonAmmo, 650);
+    eq(`retry missiles reset (${id})`, c.missileAmmo, 4);
+    check(`retry lock cleared (${id})`, c.lockTarget === null && c.selected === null || c.lockProgress === 0);
+    check(`retry projectiles cleared (${id})`, c.projectiles.every(p => !p.active) && c.missiles.every(m => !m.active));
+    check(`retry events cleared (${id})`, c.events.every(e => ['missionStart','wave','enemySpawn'].includes(e.type)), c.events.map(e=>e.type).join(','));
+    frames(game, 60);
+    game.toMenu();
+    eq(`menu after mission (${id})`, game.state, 'menu');
+    eq(`mission cleared at menu (${id})`, game.combat.mission, null);
+  }
+  // Locked / invalid mission ids must not start anything.
+  game.progress.unlocked = 1;
+  game.startMission('waves');
+  eq('locked mission does not start', game.state, 'menu');
+  game.startMission('nao-existe');
+  eq('invalid mission does not start', game.state, 'menu');
+  check('invalid mission not saved as current', game.settings.mission !== 'nao-existe');
+  game.progress.unlocked = 4;
+}
+
+// -------------------------------------------------------- frozen weapon rules
+{
+  const { game, sandbox } = shared;
+  game.pickAircraft('kestrel');
+  game.startMission('intercept');
+  const c = game.combat, f = game.flight;
+  // Lock-on: 1.15 s in the seeker cone.
+  const e = c.enemies[0];
+  e.flight.pos = [f.pos[0], f.pos[1], f.pos[2] - 3000];
+  e.flight.vel = [0, 0, -190];
+  c.selected = e; c.lockProgress = 0;
+  c.updateLock(1.14, f);
+  check('lock not complete before 1.15s', c.lockState !== 'locked', c.lockState + ' ' + c.lockProgress);
+  c.updateLock(0.02, f);
+  eq('lock complete at 1.15s', c.lockState, 'locked');
+  // Missile resupply: 45 s.
+  c.missileAmmo = 3; c.missileReload = 0;
+  c.playerWeapons(44.9, f, {});
+  eq('no missile before 45s', c.missileAmmo, 3);
+  c.playerWeapons(0.2, f, {});
+  eq('missile resupplied at 45s', c.missileAmmo, 4);
+  // Cannon cadence: 11 shots/s.
+  c.cannonAmmo = 650; c.cannonHeat = 0; c.overheated = false; c.cannonTimer = 0; c.shots = 0;
+  for (let i = 0; i < 60; i++) c.playerWeapons(1 / 60, f, { fire: true });
+  check('cannon cadence ~11/s', c.shots >= 10 && c.shots <= 12, 'shots=' + c.shots);
+  // Regression: holding fire while overheated / empty must not bank a huge
+  // cannonTimer that delays the next burst once the gun can fire again.
+  c.overheated = true; c.cannonHeat = 1; c.cannonTimer = 0;
+  for (let i = 0; i < 60; i++) c.playerWeapons(1 / 60, f, { fire: true }); // 1 s held, still overheated
+  c.overheated = false; c.cannonHeat = 0; c.cannonAmmo = 650;
+  const before = c.shots;
+  c.playerWeapons(1 / 60, f, { fire: true });
+  check('cannon fires immediately after overheat hold', c.shots > before,
+    `timer=${c.cannonTimer}`);
+  c.cannonAmmo = 0; c.cannonTimer = 0; c.state = 'complete'; // no resupply during the hold
+  for (let i = 0; i < 60; i++) c.playerWeapons(1 / 60, f, { fire: true });
+  c.state = 'active'; c.cannonAmmo = 650;
+  const before2 = c.shots;
+  c.playerWeapons(1 / 60, f, { fire: true });
+  check('cannon fires immediately after empty hold', c.shots > before2,
+    `timer=${c.cannonTimer}`);
+  void sandbox;
+}
+
+// ------------------------------------------------------ particle budget (A)
+{
+  const { sandbox } = shared;
+  const caps = vm.runInContext('[particleCaps(500),particleCaps(180),particleCaps(0),particleCaps(320)]', sandbox);
+  eq('caps 500 damage', caps[0].damage, 260);
+  eq('caps 500 vapour', caps[0].vapour, 40);
+  eq('caps 500 contrail', caps[0].contrail, 200);
+  eq('caps 180 all damage', caps[1].damage + caps[1].vapour + caps[1].contrail, 180);
+  eq('caps 180 vapour zero', caps[1].vapour, 0);
+  eq('caps 0 zero', caps[2].damage + caps[2].vapour + caps[2].contrail, 0);
+  eq('caps sum to total', caps[3].damage + caps[3].vapour + caps[3].contrail, 320);
+  const counts = vm.runInContext(`(() => {
+    const ps = [];
+    for (let i = 0; i < 400; i++) ps.push({cat:'damage', prio: i % 3});
+    for (let i = 0; i < 200; i++) ps.push({cat:'vapour', prio:0});
+    for (let i = 0; i < 400; i++) ps.push({cat:'contrail', prio:0});
+    enforceParticleBudget(ps, 500);
+    return countParticles(ps);
+  })()`, sandbox);
+  check('budget total respected', counts.total <= 500, JSON.stringify(counts));
+  check('budget damage reserve respected', counts.damage <= 260, JSON.stringify(counts));
+  check('budget vapour respected', counts.vapour <= 40, JSON.stringify(counts));
+  check('budget contrail respected', counts.contrail <= 200, JSON.stringify(counts));
+}
+
+// ------------------------------------------------- shader uniform separation
+{
+  const { sandbox } = shared;
+  const pairs = vm.runInContext(`[['lit',VS_LIT,FS_LIT],['sky',VS_SKY,FS_SKY],
+    ['sea',VS_SEA,FS_SEA],['bill',VS_BILL,FS_BILL],['tex',VS_TEX,FS_TEX]]`, sandbox);
+  const names = src => new Set([...src.matchAll(/uniform\s+(?:(?:lowp|mediump|highp)\s+)?\w+\s+(\w+)/g)].map(m => m[1]));
+  for (const [name, vs, fs] of pairs) {
+    const shared = [...names(vs)].filter(n => names(fs).has(n));
+    eq(`no shared uniform (${name})`, shared.join(','), '');
+  }
+}
+
+// ---------------------------------------------- damage events: physical only
+for (const plane of ['kestrel', 'vanta']) {
+  const { game } = shared;
+  game.pickAircraft(plane);
+  game.startFlight('air');
+  const f = game.flight;
+  f.events.length = 0;
+  f.damage('engine', 0.5, 'teste');
+  const stateParts = f.events.filter(e => e.type === 'damageState').map(e => e.data.part);
+  if (plane === 'vanta') {
+    check('twin aggregate engine emits no state event', !stateParts.includes('engine'), stateParts.join(','));
+  } else {
+    check('single mirrored engines emit no state event',
+      !stateParts.includes('engineL') && !stateParts.includes('engineR'), stateParts.join(','));
+  }
+  f.repairAll();
+  check(`repair restores health (${plane})`, Object.values(f.health).every(v => v === 1));
+  check(`repair clears fire/detached (${plane})`,
+    Object.values(f.fire).every(v => v === 0) && Object.values(f.detached).every(v => v === false));
+}
+
+// ------------------------------------------- saved settings/progress hardening
+{
+  const { game } = newGame(
+    JSON.stringify({ aircraft: 'x', quality: 'ultra', time: 'noite', turbulence: 'furacao',
+      assistLevel: 'turbo', sensitivity: 'abc', master: 'alto', engine: null, warn: 99,
+      touch: 'sim', mode: 'arcade', mission: 'nao-existe', difficulty: 'impossivel', start: 'lua' }),
+    JSON.stringify({ unlocked: 'muito', best: { intercept: 'mil' }, totalScore: '999' }));
+  check('invalid aircraft sanitised', ['kestrel', 'vanta'].includes(game.settings.aircraft));
+  check('invalid quality sanitised', ['low', 'medium', 'high'].includes(game.settings.quality));
+  check('invalid assist sanitised', ['off', 'low', 'high'].includes(game.settings.assistLevel));
+  check('volumes finite in range',
+    [game.settings.master, game.settings.engine, game.settings.warn].every(v => Number.isFinite(v) && v >= 0 && v <= 1),
+    JSON.stringify([game.settings.master, game.settings.engine, game.settings.warn]));
+  check('sensitivity finite', Number.isFinite(game.input.sensitivity));
+  check('invalid mission sanitised', game.settings.mission !== 'nao-existe');
+  check('invalid difficulty sanitised', ['easy', 'normal', 'hard'].includes(game.settings.difficulty));
+  check('progress unlocked sanitised', Number.isFinite(game.progress.unlocked) && game.progress.unlocked >= 1 && game.progress.unlocked <= 4,
+    String(game.progress.unlocked));
+  check('progress total sanitised', Number.isFinite(game.progress.totalScore));
+  frames(game, 5);
+  check('game runs with corrupt saves', !game.dead);
+}
+
+// ------------------------------------------------------------- assist reset
+{
+  const { game } = shared;
+  game.pickAircraft('kestrel');
+  game.startFlight('air');
+  for (let i = 0; i < 30; i++) game.assist.process(
+    { pitch: 1, roll: 1, yaw: 0, throttle: 0.8, brake: false, boost: false }, game.flight, 1 / 60);
+  game.toMenu();
+  game.startFlight('air');
+  const out = game.assist.process(
+    { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, brake: false, boost: false }, game.flight, 1 / 60);
+  check('assist has no stick memory across runs', Math.abs(out.pitch) < 0.2 && Math.abs(out.roll) < 0.2,
+    JSON.stringify(out));
+}
+
+
+// ------------------------------------------------- mission end-to-end flows
+{
+  const { game } = shared;
+  game.pickAircraft('kestrel');
+  // Win by destroying the required hostiles through the real damage path.
+  game.startMission('intercept');
+  const c = game.combat;
+  for (const e of [...c.enemies]) c.damageEnemy(e, 'body', 1, 'player');
+  eq('mission completes on required kills', c.state, 'complete');
+  check('win score includes completion bonus', c.score >= 1500, 'score=' + c.score);
+  frames(game, 180); // result timer elapses -> result screen
+  eq('result screen after win', game.state, 'result');
+  check('next mission offered after win',
+    game.progress.unlocked >= 2);
+  // Patrol: waypoint + kills both required.
+  game.startMission('patrol');
+  eq('patrol starts with waypoints', c.waypoints.length, 3);
+  for (const e of [...c.enemies]) c.damageEnemy(e, 'body', 1, 'player');
+  check('patrol not complete without waypoints', c.state === 'active');
+  game.flight.pos = c.waypoints[0].slice();
+  frames(game, 5);
+  eq('waypoint registered', c.waypointIdx, 1);
+  game.flight.pos = c.waypoints[1].slice(); frames(game, 5);
+  game.flight.pos = c.waypoints[2].slice(); frames(game, 5);
+  eq('patrol completes with waypoints + kills', c.state, 'complete');
+  // Timeout fails a timed mission.
+  game.startMission('defense');
+  c.missionTime = c.mission.time + 1;
+  frames(game, 5);
+  eq('timeout fails mission', c.state, 'failed');
+  // Player crash fails the mission with a pt-BR reason.
+  game.startMission('intercept');
+  game.flight.crash('Impacto com o mar');
+  frames(game, 5);
+  eq('crash fails mission', c.state, 'failed');
+  check('fail reason pt-BR', /Aeronave perdida/.test(c.endReason), c.endReason);
+  frames(game, 240);
+  eq('result screen after fail', game.state, 'result');
+  game.toMenu();
+  // Free-flight objectives progress and reset.
+  game.startFlight('air');
+  check('air start objectives pre-done', game.objectives[0].done && game.objectives[1].done);
+  game.flight.pos[1] = 2000;
+  frames(game, 5);
+  check('climb objective completes', game.objectives[2].done);
+  game.startFlight('runway');
+  check('objectives reset on new flight', !game.objectives[0].done && !game.objectives[2].done);
+  game.toMenu();
+}
+
+
+// ------------------------------------------------------------ combat soak
+for (const diff of ['easy', 'normal', 'hard']) {
+  const { game } = shared;
+  game.settings.difficulty = diff;
+  game.pickAircraft(diff === 'hard' ? 'vanta' : 'kestrel');
+  game.startMission('waves');
+  game.input.setThrottle(0.95);
+  let maxEnemies = 0, maxProj = 0, maxMsl = 0;
+  for (let i = 0; i < 1800; i++) { // 30 s simulated
+    game.simulate(1 / 60);
+    maxEnemies = Math.max(maxEnemies, game.combat.enemies.length);
+    maxProj = Math.max(maxProj, game.combat.projectiles.filter(x => x.active).length);
+    maxMsl = Math.max(maxMsl, game.combat.missiles.filter(x => x.active).length);
+    if (game.state !== 'flying') break;
+  }
+  check(`soak finite (${diff})`, finite3(game.flight.pos) && !game.dead, JSON.stringify(game.flight.pos));
+  check(`soak enemy cap (${diff})`, maxEnemies <= 6, 'max=' + maxEnemies);
+  check(`soak projectile pool (${diff})`, maxProj <= 192, 'max=' + maxProj);
+  check(`soak missile pool (${diff})`, maxMsl <= 24, 'max=' + maxMsl);
+  check(`soak enemies finite (${diff})`,
+    game.combat.enemies.every(e => finite3(e.flight.pos)));
+  game.toMenu();
+}
+shared.game.settings.difficulty = 'normal';
+
+
+// ------------------------------------------------- beta audit regressions
+{
+  const { game, sandbox } = shared;
+  game.pickAircraft('kestrel');
+  // Audio: master/warn at zero must not throw on exponential ramps, and the
+  // output gain must start at 0 (not full volume) before the first update.
+  const snd = new game.sound.constructor();
+  snd.master = 0; snd.warnVol = 0; snd.start();
+  eq('audio output gain starts at 0', snd.out.gain.value, 0);
+  let audioThrew = false;
+  try { snd.missile(); snd.cannon(false, 1); snd.tear(); snd.explosion(1); snd.beep(440, 0.1, 1); }
+  catch (e) { audioThrew = true; }
+  check('zero-volume audio does not throw', !audioThrew);
+  // Warning priority: low-priority caution cannot suppress a critical one.
+  let beeps = 0; snd.beep = () => { beeps++; };
+  snd.resetWarnings();
+  snd.warn('damage', 100);
+  const afterLow = beeps;
+  snd.warn('pull', 100.5);
+  check('critical warning preempts low-priority gate', beeps > afterLow, 'beeps=' + beeps);
+  const afterPull = beeps;
+  snd.warn('gear', 100.6);
+  eq('low warning waits behind critical', beeps, afterPull);
+
+  // Wave sizing counts dead-but-falling aircraft in the pool ceiling.
+  game.startMission('waves');
+  const c = game.combat, f = game.flight;
+  while (c.enemies.filter(e => e.state !== 'gone').length < 6)
+    c.spawnEnemy('kestrel', [0, 2000, -6000], 0, 200);
+  c.enemies.forEach((e, i) => { e.dead = i > 0; e.state = i > 0 ? 'dead' : 'intercept'; });
+  c.wave = 2; c.events.length = 0;
+  eq('wave not consumed when pool full of dead', c.spawnWave(f), 0);
+  eq('wave counter unchanged when pool full', c.wave, 2);
+  check('no phantom wave event', !c.events.some(e => e.type === 'wave'));
+
+  // Switching target clears a completed lock on the old target at once.
+  game.startMission('intercept');
+  if (c.enemies.length < 2) c.spawnEnemy('vanta', [500, 1800, -5000], 0, 200);
+  const [a, b] = c.enemies;
+  c.selected = a; c.lockTarget = a; c.lockState = 'locked'; c.lockProgress = 1;
+  c.cycleTarget(f);
+  eq('cycle selects next target', c.selected, b);
+  check('cycle clears old lock', c.lockState !== 'locked' && c.lockTarget === b,
+    c.lockState + '/' + (c.lockTarget === a ? 'old' : 'new'));
+  const ammoBefore = c.missileAmmo;
+  c.playerWeapons(1 / 60, f, { missilePressed: true });
+  eq('no missile at old target after cycle', c.missileAmmo, ammoBefore);
+
+  // Auto-select must not NaN when a hostile sits on the player position.
+  c.enemies.forEach(e => { e.dead = true; });
+  a.dead = false; a.state = 'intercept'; a.flight.pos = f.pos.slice();
+  c.selected = null; c.lockProgress = 0;
+  c.updateLock(1 / 60, f);
+  check('overlap auto-select does not NaN', c.selected === null || Number.isFinite(c.lockRange));
+
+  // Weapons stop when the mission has ended; summary stays fixed.
+  game.startMission('intercept');
+  c.state = 'complete';
+  const shotsBefore = c.shots, cannonBefore = c.cannonAmmo;
+  for (let i = 0; i < 30; i++) c.playerWeapons(1 / 60, f, { fire: true, missilePressed: true });
+  eq('no cannon fire after mission end', c.shots, shotsBefore);
+  eq('no cannon ammo spent after mission end', c.cannonAmmo, cannonBefore);
+
+  // Patrol waypoint gives no credit in the tick the mission times out.
+  game.startMission('patrol');
+  f.pos = c.waypoints[0].slice();
+  c.missionTime = c.mission.time + 1;
+  const scoreBefore = c.score;
+  c.update(1 / 60, f, {});
+  eq('patrol timeout fails', c.state, 'failed');
+  eq('no waypoint credit after timeout', c.waypointIdx, 0);
+  eq('no waypoint score after timeout', c.score, scoreBefore);
+
+  // Projectile pool exhaustion is reported, not silently eaten.
+  game.startMission('intercept');
+  c.projectiles.forEach(p => { p.active = true; });
+  c.cannonTimer = 0; c.cannonAmmo = 650; c.overheated = false; c.events.length = 0;
+  c.playerWeapons(1 / 60, f, { fire: true });
+  check('pool-full cannon feedback emitted', c.events.some(e => e.type === 'poolFull'));
+  eq('pool-full shot spends no ammo', c.cannonAmmo, 650);
+  c.clearProjectiles();
+
+  // Adaptive particle cap recovers even if scale is already back to 1,
+  // and a fresh flight always starts from the full Stage A budget.
+  game.particleCap = 180; game.scale = 1; game.fps = 60; game.slow = 0;
+  game.adapt(1 / 60);
+  eq('particle cap recovers at scale 1', game.particleCap, 500);
+  game.particleCap = 180; c.perfCap = 3;
+  game.startFlight('air');
+  eq('particle cap reset per flight', game.particleCap, 500);
+  eq('combat perf cap reset per flight', c.perfCap, 5);
+
+  // Queued missile must not fire after pause/resume.
+  game.missileQueued = true;
+  game.pause();
+  eq('pause clears queued missile', game.missileQueued, false);
+  game.resume();
+
+  // Continuous tiny damage aggregates events; damage itself is unchanged.
+  f.events.length = 0;
+  const healthBefore = f.health.lwing;
+  for (let i = 0; i < 120; i++) f.damage('lwing', 0.001, 'teste');
+  const dmgEvents = f.events.filter(e => e.type === 'damage').length;
+  check('tiny damage events aggregated', dmgEvents <= 2, 'events=' + dmgEvents);
+  check('tiny damage still applied in full', Math.abs((healthBefore - f.health.lwing) - 0.12) < 1e-9,
+    'delta=' + (healthBefore - f.health.lwing));
+
+  // Input release forgets captured pointer ids (lost pointerup cannot wedge).
+  const stickEl = sandbox.document.getElementById('stick');
+  stickEl.dispatch('pointerdown', { pointerId: 41, clientX: 160, clientY: 100 });
+  game.input.release();
+  stickEl.dispatch('pointerdown', { pointerId: 42, clientX: 160, clientY: 100 });
+  check('stick works after release with new pointer', game.input.stick[0] > 0.2,
+    JSON.stringify(game.input.stick));
+  game.input.release();
+
+  // Result-screen free flight returns the menu mode to free.
+  game.setMode('mission');
+  sandbox.document.getElementById('btnResultFree').dispatch('click');
+  eq('result free flight sets free mode', game.settings.mode, 'free');
+  eq('result free flight is flying', game.state, 'flying');
+  game.toMenu();
+}
+
+// ------------------------------------------------------------------- pt-BR
+{
+  const banned = [
+    'Building terrain', 'Single-engine', 'Twin-engine', 'SETTINGS', 'Graphics quality',
+    'CONTROLS', 'PAUSED', 'RESUME', 'Restart flight', 'Main menu', 'AIRCRAFT LOST',
+    'FLY AGAIN', 'Turn your phone', 'Take off', 'Raise the landing gear',
+    'Mission complete', 'Cockpit view', 'Chase view', 'Cinematic view',
+    'Full screen is not available', 'Gear down', 'Gear up', 'Objective complete',
+    'Could not start the simulator', 'Simulator error', 'PULL UP', 'ENGINE OUT',
+    'Random system faults', 'Invert pitch', 'Touch controls', 'Master volume',
+    'Light, agile', 'Heavier and more powerful', 'Gear locked', 'GEAR JAMMED',
+    'Ground crew', 'Simulated fault', 'Impact with', 'Flew into terrain',
+  ];
+  const all = indexHtml + scriptSrcs.map(s => fs.readFileSync(path.join(ROOT, s), 'utf8')).join('\n');
+  for (const phrase of banned) check(`pt-BR: no "${phrase}"`, !all.includes(phrase));
+  check('html lang pt-BR', /<html lang="pt-BR">/.test(indexHtml));
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failures.length) {
+  console.log('\nFailures:');
+  for (const f of failures) console.log('  ✗ ' + f);
+  process.exit(1);
+}

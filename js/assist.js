@@ -50,6 +50,12 @@ class FlightAssist{
   setLevel(l){
     this.level=(l==='off'||l==='high'||l==='low')?l:'low';
   }
+  // Per-run reset: smoothing/release memory from a previous flight must
+  // never deflect the stick at the start of the next one.
+  reset(){
+    this._relPitch=0;this._relRoll=0;this._sp=0;this._sr=0;
+    this.damageComp={roll:0,yaw:0,level:0};
+  }
 
   /**
    * @param {object} raw  {pitch,roll,yaw,throttle,brake,boost}

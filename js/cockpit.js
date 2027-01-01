@@ -75,7 +75,7 @@ class Cockpit{
     g.fillStyle='#05090c';g.fillRect(0,0,1024,384);
     const text=(t,x,y,size,color='#bfe8d0',align='center')=>{g.fillStyle=color;g.font=`600 ${size}px ui-monospace,Menlo,monospace`;g.textAlign=align;g.textBaseline='middle';g.fillText(t,x,y);};
     // left display: engine and airframe status
-    text('ENGINE / AIRFRAME',170,22,20,'#6fc6ff');
+    text('MOTOR / ESTRUTURA',170,22,20,'#6fc6ff');
     const arc=(cx,cy,r,v,label,val,color)=>{
       g.lineWidth=11;g.strokeStyle='#1d2b33';g.beginPath();g.arc(cx,cy,r,0.75*Math.PI,2.25*Math.PI);g.stroke();
       g.strokeStyle=color;g.beginPath();g.arc(cx,cy,r,0.75*Math.PI,0.75*Math.PI+clamp(v,0,1)*1.5*Math.PI);g.stroke();
@@ -98,10 +98,10 @@ class Cockpit{
     if(f.isTwin&&f.isTwin()){g.fillStyle=col('engineL');g.fillRect(156,306,11,22);
       g.fillStyle=col('engineR');g.fillRect(173,306,11,22);}
     else{g.fillStyle=col('engine');g.fillRect(160,306,20,22);}
-    if(f.fireLevel&&f.fireLevel()>0.05)text('FIRE',170,196,24,'#ff5348');
+    if(f.fireLevel&&f.fireLevel()>0.05)text('FOGO',170,196,24,'#ff5348');
     for(const [x,y] of [[170,205],[146,286],[194,286]]){g.fillStyle=f.gear>0.95?col('gear'):'#22333c';g.beginPath();g.arc(x,y,6,0,7);g.fill();}
-    text(f.gear>0.95?'GEAR DN':f.gear<0.05?'GEAR UP':'GEAR ··',52,186,18,f.gear>0.95?'#4be08a':'#7f9aa6');
-    text('THR '+Math.round(f.throttle*100),286,186,18);
+    text(f.gear>0.95?'TREM ↓':f.gear<0.05?'TREM ↑':'TREM ··',52,186,18,f.gear>0.95?'#4be08a':'#7f9aa6');
+    text('POT '+Math.round(f.throttle*100),286,186,18);
     // centre display: attitude indicator
     g.save();g.beginPath();g.rect(342,0,340,340);g.clip();
     g.translate(512,170);g.rotate(-e.phi);
@@ -143,8 +143,8 @@ class Cockpit{
       ?(f.health.engineL<0.7||f.health.engineR<0.7)
       :f.health.engine<0.7;
     const fireOn=f.fireLevel&&f.fireLevel()>0.05;
-    const lamps=[['STALL',warnings.stall,'#ff4238'],['PULL UP',warnings.pull,'#ff4238'],['ENGINE',engOn,'#ffb02e'],['STRUCT',Math.min(f.health.lwing,f.health.rwing,f.health.tipL,f.health.tipR,f.health.tail,f.health.body)<0.7,'#ffb02e'],
-      ['GEAR',warnings.gear,'#ffb02e'],['FIRE',fireOn,'#ff4238'],['BRAKE',f.brake,'#4be08a'],['A/B',ab,'#4be08a']];
+    const lamps=[['ESTOL',warnings.stall,'#ff4238'],['PUXE!',warnings.pull,'#ff4238'],['MOTOR',engOn,'#ffb02e'],['ESTRUT.',Math.min(f.health.lwing,f.health.rwing,f.health.tipL,f.health.tipR,f.health.tail,f.health.body)<0.7,'#ffb02e'],
+      ['TREM',warnings.gear,'#ffb02e'],['FOGO',fireOn,'#ff4238'],['FREIO',f.brake,'#4be08a'],['PC',ab,'#4be08a']];
     lamps.forEach(([t,on,c],i)=>{g.fillStyle=on?c:'#131c21';g.fillRect(i*128+4,344,120,38);text(t,i*128+64,364,21,on?'#06100a':'#46606c');});
     this.R.texture(this.canvas,this.tex);
   }
