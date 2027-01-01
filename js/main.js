@@ -223,6 +223,55 @@ function obtainParticle(cat,prio,p,vel,life,size,grow,col){
 }
 function releaseParticle(o){if(_particlePool.length<700)_particlePool.push(o);}
 
+
+// Landscape-First + Fullscreen (a partir da PR #10/Project Skyline; o
+// VERTICAL FIRST foi abandonado pelo Breno). O jogo de console roda
+// sempre deitado, em tela cheia e preenchendo a área útil sem distorcer:
+// o canvas/HUD acompanham visualViewport/100dvh e só a interface respeita
+// a safe-area (notch), nunca com barras pretas nem palco. Helpers puros e
+// testáveis; toda falha de fullscreen/orientação é silenciosa.
+function viewportSize(win){
+  const vv=win&&win.visualViewport;
+  const w=vv&&Number.isFinite(vv.width)&&vv.width>0?vv.width:(win&&win.innerWidth);
+  const h=vv&&Number.isFinite(vv.height)&&vv.height>0?vv.height:(win&&win.innerHeight);
+  return {w:Math.max(1,Math.round(w||1)),h:Math.max(1,Math.round(h||1))};
+}
+function isPortraitViewport(size){return !!size&&size.h>size.w;}
+async function requestLandscapeFullscreen(doc,win){
+  const lock=async()=>{
+    try{
+      const o=win&&win.screen&&win.screen.orientation;
+      if(o&&typeof o.lock==='function')await o.lock('landscape');
+      return true;
+    }catch(_){return false;}
+  };
+  try{
+    if(doc&&doc.fullscreenElement)return await lock();
+    const el=doc&&doc.documentElement;
+    const req=el&&(el.requestFullscreen||el.webkitRequestFullscreen);
+    if(typeof req!=='function')return await lock();
+    const r=req.call(el);
+    if(r&&typeof r.then==='function')await r;
+    return await lock();
+  }catch(_){
+    // Sem gesto válido, iframe sem permissão, iOS ou navegador que
+    // bloqueia: nada quebra e nenhum erro aparece para o jogador.
+    return false;
+  }
+}
+function safeAreaInsets(doc,win){
+  const zero={top:0,right:0,bottom:0,left:0};
+  try{
+    const probe=doc&&doc.getElementById&&doc.getElementById('safeProbe');
+    const cs=probe&&win&&typeof win.getComputedStyle==='function'
+      ?win.getComputedStyle(probe):null;
+    if(!cs)return zero;
+    const px=v=>{const n=parseFloat(v);return Number.isFinite(n)?clamp(n,0,96):0;};
+    return {top:px(cs.paddingTop),right:px(cs.paddingRight),
+      bottom:px(cs.paddingBottom),left:px(cs.paddingLeft)};
+  }catch(_){return zero;}
+}
+
 class Game{
   constructor(){
     const mobile=matchMedia('(pointer:coarse)').matches;
@@ -285,8 +334,11 @@ class Game{
       document.body.appendChild(el);this.perf.overlay=el;
     }
     this.camVel=[0,0,0]; // smooth chase acceleration feel
+    this._coarse=!!mobile;
+    this.viewport=viewportSize(window);
+    this._fsAttempted=false;this._resizeTimer=null;
     this.applySettings();this.bindUI();this.resize();this.show('menu');
-    addEventListener('resize',()=>this.resize());
+    this.bindViewport();
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='flying')this.pause();});
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('O contexto gráfico foi perdido. Recarregue a página para continuar.');});
     requestAnimationFrame(t=>this.frame(t));
@@ -338,17 +390,81 @@ class Game{
     this.flight&&(this.flight.opts=s);
     this.save();
   }
+  bindViewport(){
+    const onResize=()=>this.scheduleResize();
+    addEventListener('resize',onResize);
+    addEventListener('orientationchange',()=>{this.resize();this.scheduleResize(120);});
+    if(window.visualViewport&&window.visualViewport.addEventListener){
+      window.visualViewport.addEventListener('resize',onResize);
+      window.visualViewport.addEventListener('scroll',onResize);
+    }
+    document.addEventListener('fullscreenchange',()=>{
+      this.resize();this.scheduleResize(120);this.syncFullscreenUI();
+      // Entrou em tela cheia ainda em pé: tenta a trava de novo, em
+      // silêncio. Se o navegador negar, o aviso de girar continua.
+      if(document.fullscreenElement&&isPortraitViewport(this.viewport))
+        requestLandscapeFullscreen(document,window);
+    });
+    // Navegadores exigem gesto do usuário: no primeiro toque/clique/tecla
+    // (celular/tablet ou janela em pé; no PC deitado não sequestramos a
+    // tela) pede tela cheia + landscape, uma única vez e sem erro visível.
+    const firstGesture=()=>{
+      if(this._fsAttempted)return;
+      if(!this._coarse&&!isPortraitViewport(viewportSize(window)))return;
+      this._fsAttempted=true;
+      this.enterLandscapeFullscreen();
+    };
+    addEventListener('pointerdown',firstGesture,{capture:true,passive:true});
+    addEventListener('keydown',firstGesture,{capture:true});
+    const rotateBtn=$('btnRotateFull');
+    if(rotateBtn)rotateBtn.addEventListener('click',e=>{
+      e.preventDefault();this._fsAttempted=true;this.enterLandscapeFullscreen();
+      e.currentTarget.blur();
+    });
+  }
+  scheduleResize(delay){
+    if(this._resizeTimer!=null)clearTimeout(this._resizeTimer);
+    this._resizeTimer=setTimeout(()=>{this._resizeTimer=null;this.resize();},
+      delay==null?60:delay);
+  }
+  enterLandscapeFullscreen(){
+    if(this._fsPromise)return this._fsPromise;
+    const done=ok=>{this._fsPromise=null;this.resize();this.syncFullscreenUI();return ok;};
+    this._fsPromise=requestLandscapeFullscreen(document,window).then(done,done);
+    return this._fsPromise;
+  }
+  syncFullscreenUI(){
+    const on=!!document.fullscreenElement;
+    document.body.classList.toggle('fullscreen',on);
+    const btn=$('btnFull');
+    if(btn){btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',String(on));}
+    this.updateRotateNotice();
+  }
+  updateRotateNotice(){
+    const el=$('rotate');
+    if(el)el.hidden=!(this._coarse&&isPortraitViewport(this.viewport));
+  }
   resize(){
-    const w=innerWidth,h=innerHeight;
+    // Área útil real (visualViewport quando existe: barra de URL do
+    // Android, tela cheia, rotação). Canvas e HUD preenchem 100% dela
+    // sem distorcer — a proporção do backing store é a da tela.
+    const size=viewportSize(window),w=size.w,h=size.h;
+    this.viewport=size;
     let d=Math.min(window.devicePixelRatio||1,this.q.dpr)*this.scale;
     d=Math.min(d,Math.sqrt(this.q.maxPx/(w*h)));
     this.canvas.width=Math.max(2,Math.round(w*d));this.canvas.height=Math.max(2,Math.round(h*d));
+    if(this.canvas.style){this.canvas.style.width=w+'px';this.canvas.style.height=h+'px';}
     // Skyline: HUD entra no mesmo orçamento do GL (era DPR 2 fixo, fora do
     // adaptativo — suspeito nº 1 dos 60 FPS). Piso de legibilidade 1,0 e
     // teto 1,5: em 780x360 cai de ~1,12 Mpx para ~0,44-0,63 Mpx/frame.
     const hudDpr=clamp(Math.min(window.devicePixelRatio||1,Math.max(1,d*1.2)),1,1.5);
-    this.hud.resize(w,h,hudDpr);
+    this.hud.resize(w,h,hudDpr,safeAreaInsets(document,window));
+    if(this.hud.c&&this.hud.c.style){
+      this.hud.c.style.width=w+'px';this.hud.c.style.height=h+'px';
+    }
     document.body.classList.toggle('portrait',h>w);
+    document.body.classList.toggle('landscape',w>=h);
+    this.updateRotateNotice();
   }
   // ---------- UI ----------
   show(name){
@@ -593,12 +709,21 @@ class Game{
   }
   openPanel(n){this.show(n);}
   fullscreen(){
+    // Botão TELA: alterna. Entrar pede landscape junto; sair destrava a
+    // orientação. Pedido manual pode avisar se indisponível; o pedido
+    // automático do primeiro gesto é sempre silencioso.
     try{
-      if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});return;}
-      const p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();
-      if(!p){this.toast('Tela cheia indisponível aqui');return;}
-      p.then(()=>{try{screen.orientation.lock('landscape').catch(()=>{});}catch(_){}}).catch(()=>this.toast('Tela cheia indisponível aqui'));
-    }catch(_){this.toast('Tela cheia indisponível aqui');}
+      if(document.fullscreenElement){
+        try{screen.orientation.unlock();}catch(_){}
+        const p=document.exitFullscreen&&document.exitFullscreen();
+        if(p&&p.catch)p.catch(()=>{});
+        return;
+      }
+    }catch(_){}
+    this._fsAttempted=true;
+    this.enterLandscapeFullscreen().then(ok=>{
+      if(!ok&&!document.fullscreenElement)this.toast('Tela cheia indisponível aqui');
+    });
   }
   startMission(id){
     const idx=MISSIONS.findIndex(m=>m.id===id);
@@ -1140,8 +1265,8 @@ class Game{
       this.menuAngle+=dt*0.09+0;const a=this.menuAngle+look.yaw,r=(d.twin?25:21)*look.zoom;
       off=[Math.sin(a)*r,3.2+look.pitch*-6,Math.cos(a)*r];
       // shift the look point so the aircraft sits beside the menu panel
-      const aspect=innerWidth/innerHeight,right=[Math.cos(a),0,-Math.sin(a)];
-      const shift=aspect>1.2?V.mul(right,-r*(innerHeight<520?0.36:0.26)):[0,0,0];
+      const aspect=this.viewport.w/this.viewport.h,right=[Math.cos(a),0,-Math.sin(a)];
+      const shift=aspect>1.2?V.mul(right,-r*(this.viewport.h<520?0.36:0.26)):[0,0,0];
       rot=Q.look(V.sub(V.add(shift,[0,aspect>1.2?-0.4:-5,0]),off),[0,1,0]);fov=48*DEG;
     }else if(this.camMode===0){
       cockpit=true;

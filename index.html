@@ -5,6 +5,10 @@
 <title>Modern Air Combat — Combate Aéreo</title>
 <meta name="description" content="Modern Air Combat: simulador 3D de caça. Decole, voe sobre a ilha, alterne entre câmeras de cockpit, perseguição e cinema, combata em missões e pouse. HUD, instrumentos, danos modulares, som sintetizado e controles touch e de teclado.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05090e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 /* ============================================================
    Modern Air Combat — Operação Redesign AAA
@@ -29,10 +33,14 @@
   --font:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Roboto,sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+html,body{width:100%;height:100%;width:100dvw;height:100dvh;overflow:hidden;
+  background:var(--bg);color:var(--text);
   font:15px/1.5 var(--font);-webkit-user-select:none;user-select:none;
   touch-action:none;overscroll-behavior:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+body{position:fixed;inset:0}
+canvas{position:fixed;inset:0;width:100%;height:100%;width:100dvw;height:100dvh;display:block}
+#safeProbe{position:fixed;inset:0;visibility:hidden;pointer-events:none;
+  padding:var(--sat) var(--sar) var(--sab) var(--sal)}
 #hud{pointer-events:none}
 [hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit}
@@ -51,7 +59,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{
 #error{font-size:15px;letter-spacing:.06em;color:var(--danger);line-height:1.7}
 
 /* ---------- base das telas ---------- */
-.screen{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;overflow:auto;
+.screen{position:fixed;inset:0;width:100dvw;height:100dvh;z-index:5;display:flex;flex-direction:column;overflow:auto;
   touch-action:pan-y;scrollbar-width:none;
   padding:calc(22px + var(--sat)) calc(28px + var(--sar)) calc(18px + var(--sab)) calc(28px + var(--sal))}
 .screen::-webkit-scrollbar{display:none}
@@ -283,11 +291,18 @@ body.touch-controls #topDesktopOps{display:none}
   box-shadow:inset 0 0 120px 30px #ff2a1c;opacity:0}
 #flash.go{animation:hit .7s ease-out}
 @keyframes hit{from{opacity:.85}to{opacity:0}}
-#rotate{position:fixed;z-index:4;left:50%;transform:translateX(-50%);
-  top:calc(64px + var(--sat));display:none;width:max-content;max-width:88vw;text-align:center;
-  font-size:11px;letter-spacing:.26em;text-transform:uppercase;color:var(--dim);
-  text-shadow:0 1px 10px rgba(0,0,0,.8);pointer-events:none}
-.portrait #flightui:not([hidden]) ~ #rotate{display:block}
+/* Landscape-first: aviso discreto só quando o celular está em pé e a
+   trava de orientação não pegou. Sem caixa/painel (PR #9): texto fino
+   sobre um véu inferior, botão de texto para tentar tela cheia. */
+#rotate{position:fixed;z-index:30;left:0;right:0;bottom:0;display:flex;
+  align-items:center;justify-content:center;gap:18px;text-align:center;
+  padding:34px calc(20px + var(--sar)) calc(16px + var(--sab)) calc(20px + var(--sal));
+  background:linear-gradient(180deg,rgba(3,7,11,0),rgba(3,7,11,.72) 58%);
+  font-size:11px;font-weight:600;letter-spacing:.26em;text-transform:uppercase;
+  color:var(--dim);text-shadow:0 1px 10px rgba(0,0,0,.85);pointer-events:none}
+#rotate button{pointer-events:auto;min-height:44px;padding:4px 2px;color:#fff;
+  font-size:11px;font-weight:700;letter-spacing:.26em;text-transform:uppercase;
+  border-bottom:1px solid var(--accent)}
 
 /* ============================================================
    TOUCH — translúcido, fino, alvos ≥ 44px.
@@ -295,7 +310,7 @@ body.touch-controls #topDesktopOps{display:none}
    lado, cluster direito em duas colunas (altura ≈ 180px),
    utilitários discretos no topo direito.
    ============================================================ */
-#touch{position:fixed;z-index:3;inset:0;pointer-events:none}
+#touch{position:fixed;z-index:3;inset:0;width:100dvw;height:100dvh;pointer-events:none}
 #touch>*{position:absolute;pointer-events:auto;touch-action:none}
 #lookZone{right:0;top:0;bottom:0;width:48%;background:transparent}
 /* manche fino */
@@ -436,6 +451,7 @@ body.touch-controls #topDesktopOps{display:none}
 <body>
 <canvas id="gl" aria-label="Vista 3D do voo"></canvas>
 <canvas id="hud" aria-hidden="true"></canvas>
+<div id="safeProbe" aria-hidden="true"></div>
 
 <div id="loading">MODERN <span style="color:var(--accent)">AIR COMBAT</span><small>GERANDO TERRENO E AERONAVES…</small></div>
 <div id="error" hidden></div>
@@ -647,7 +663,7 @@ body.touch-controls #topDesktopOps{display:none}
   </div>
 </div>
 
-<div id="rotate">Vire o celular deitado para o cockpit completo</div>
+<div id="rotate" hidden role="status"><span>Gire o celular para jogar deitado</span><button id="btnRotateFull" type="button">Tela cheia</button></div>
 
 <script src="js/math.js"></script>
 <script src="js/gl.js"></script>

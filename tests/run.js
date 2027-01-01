@@ -1027,6 +1027,113 @@ shared.game.settings.difficulty = 'normal';
   game.toMenu();
 }
 
+
+// ------------------------------------------- landscape-first + fullscreen
+{
+  const {game,sandbox}=shared;
+  const viewportSize=vm.runInContext('viewportSize',sandbox);
+  const isPortraitViewport=vm.runInContext('isPortraitViewport',sandbox);
+  const requestLandscapeFullscreen=vm.runInContext('requestLandscapeFullscreen',sandbox);
+  const safeAreaInsets=vm.runInContext('safeAreaInsets',sandbox);
+  // visualViewport manda na área útil (barra de URL/fullscreen Android);
+  // sem ele, innerWidth/innerHeight; valores inválidos não quebram.
+  eq('landscape viewport usa visualViewport',
+    JSON.stringify(viewportSize({innerWidth:800,innerHeight:360,
+      visualViewport:{width:780.4,height:360.2}})),'{"w":780,"h":360}');
+  eq('landscape viewport fallback inner',
+    JSON.stringify(viewportSize({innerWidth:960,innerHeight:440})),'{"w":960,"h":440}');
+  eq('landscape viewport inválido seguro',
+    JSON.stringify(viewportSize({innerWidth:0,innerHeight:0,
+      visualViewport:{width:NaN,height:-1}})),'{"w":1,"h":1}');
+  check('landscape retrato detectado', isPortraitViewport({w:360,h:800}));
+  check('landscape deitado detectado', !isPortraitViewport({w:800,h:360}));
+  // Fullscreen + trava: ordem, webkit, já em fullscreen, rejeições mudas.
+  const calls=[];
+  const fakeDoc={fullscreenElement:null,documentElement:{
+    requestFullscreen(){calls.push('fs');return Promise.resolve();}}};
+  const fakeWin={screen:{orientation:{lock(o){calls.push('lock:'+o);return Promise.resolve();}}}};
+  requestLandscapeFullscreen(fakeDoc,fakeWin);
+  eq('landscape pede fullscreen antes da trava', calls.join(','),'fs');
+  const calls2=[];
+  requestLandscapeFullscreen(
+    {fullscreenElement:{},documentElement:{requestFullscreen(){calls2.push('fs');}}},
+    {screen:{orientation:{lock(o){calls2.push('lock:'+o);}}}});
+  eq('landscape já fullscreen só trava', calls2.join(','),'lock:landscape');
+  const calls3=[];
+  requestLandscapeFullscreen(
+    {fullscreenElement:null,documentElement:{
+      webkitRequestFullscreen(){calls3.push('webkit');}}},
+    {screen:{orientation:{lock(){calls3.push('lock');}}}});
+  eq('landscape fallback webkit', calls3.join(','),'webkit,lock');
+  let rejected=null;
+  requestLandscapeFullscreen(
+    {fullscreenElement:null,documentElement:{
+      requestFullscreen(){return Promise.reject(new Error('negado'));}}},
+    {screen:{orientation:{lock(){throw new Error('sem trava');}}}})
+    .then(ok=>{rejected=ok;},()=>{rejected='rejeitou';});
+  check('landscape rejeição vira promessa resolvida', rejected===null);
+  requestLandscapeFullscreen(null,null);
+  requestLandscapeFullscreen({documentElement:{}},{});
+  check('landscape sem APIs não quebra', true);
+  // Safe-area: probe CSS -> insets limitados; sem probe, zeros.
+  const insets=safeAreaInsets(
+    {getElementById:()=>({})},
+    {getComputedStyle:()=>({paddingTop:'0px',paddingRight:'47px',
+      paddingBottom:'21px',paddingLeft:'47px'})});
+  eq('landscape safe-area lida do probe', JSON.stringify(insets),
+    '{"top":0,"right":47,"bottom":21,"left":47}');
+  eq('landscape safe-area sem probe é zero',
+    JSON.stringify(safeAreaInsets(null,null)),
+    '{"top":0,"right":0,"bottom":0,"left":0}');
+  game.hud.resize(780,360,1.25,{top:0,right:47,bottom:21,left:47});
+  eq('landscape HUD guarda insets', game.hud.insets.left,47);
+  game.hud.resize(780,360,1.25,{left:999});
+  eq('landscape HUD limita inset absurdo', game.hud.insets.left,96);
+  // CSS/HTML: preenchimento total, dvh/dvw, aviso minimalista, sem palco.
+  check('landscape CSS 100dvh', indexHtml.includes('100dvh'));
+  check('landscape CSS 100dvw', indexHtml.includes('100dvw'));
+  check('landscape viewport-fit cover', indexHtml.includes('viewport-fit=cover'));
+  check('landscape safe-area env', indexHtml.includes('env(safe-area-inset-left'));
+  check('landscape aviso girar presente', indexHtml.includes('Gire o celular para jogar deitado'));
+  check('landscape botão tela cheia do aviso', indexHtml.includes('id="btnRotateFull"'));
+  check('landscape sem layout vertical', !indexHtml.includes('js/layout.js'));
+  const mainSrc=fs.readFileSync(path.join(ROOT,'js/main.js'),'utf8');
+  check('landscape trava landscape', mainSrc.includes("lock('landscape')"));
+  check('landscape nunca trava portrait', !mainSrc.includes("lock('portrait')"));
+  check('landscape ouve visualViewport', mainSrc.includes('visualViewport.addEventListener'));
+  check('landscape ouve fullscreenchange', mainSrc.includes('fullscreenchange'));
+  // Resize real do shell: retrato mostra aviso (coarse), deitado esconde e
+  // o backing store mantém a proporção da área útil, sem distorção.
+  const rotate=sandbox.document.getElementById('rotate');
+  sandbox.innerWidth=360;sandbox.innerHeight=800;
+  sandbox.visualViewport={width:360,height:740,addEventListener(){}};
+  game.resize();
+  eq('landscape resize usa altura útil', game.viewport.h,740);
+  check('landscape aviso visível em pé', rotate.hidden===false);
+  check('landscape body portrait', sandbox.document.body.classList.contains('portrait'));
+  sandbox.innerWidth=800;sandbox.innerHeight=360;
+  sandbox.visualViewport={width:800,height:360,addEventListener(){}};
+  game.resize();
+  check('landscape aviso some deitado', rotate.hidden===true);
+  check('landscape body landscape', sandbox.document.body.classList.contains('landscape'));
+  near('landscape canvas sem distorção',
+    game.canvas.width/game.canvas.height,800/360,0.01);
+  eq('landscape canvas CSS preenche largura', game.canvas.style.width,'800px');
+  eq('landscape HUD CSS preenche altura', game.hud.c.style.height,'360px');
+  // Primeiro gesto: pede uma vez só, mesmo com toque+clique no aviso.
+  let fsCalls=0,lockCalls=0;
+  sandbox.document.documentElement.requestFullscreen=()=>{
+    fsCalls++;return Promise.resolve();};
+  sandbox.screen.orientation.lock=()=>{lockCalls++;return Promise.resolve();};
+  game._fsAttempted=false;game._fsPromise=null;
+  const gesture=(shared.listeners.pointerdown||[])[0];
+  check('landscape gesto inicial registrado', typeof gesture==='function');
+  if(gesture){gesture();gesture();}
+  eq('landscape primeiro gesto pede fullscreen uma vez', fsCalls,1);
+  sandbox.innerWidth=960;sandbox.innerHeight=440;delete sandbox.visualViewport;
+  game.resize();game.toMenu();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');

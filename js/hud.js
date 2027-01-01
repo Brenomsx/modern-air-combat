@@ -29,17 +29,22 @@ class Hud{
   constructor(canvas){
     this.c=canvas;
     this.g=canvas.getContext('2d');
-    this.w=0;this.h=0;this.dpr=1;this.scale=1;
+    this.w=0;this.h=0;this.dpr=1;this.scale=1;this.insets={top:0,right:0,bottom:0,left:0};
     this.reduceFlash=false; // set externally from settings
     this._fontCache={};
   }
   // Skyline: o HUD entra no orçamento de resolução do GL (o shell passa o
   // teto; piso de legibilidade 1,0). Antes era DPR 2 fixo, fora do
   // adaptativo — ~1,12 Mpx/frame em 780x360 redesenhados com shadowBlur.
-  resize(w,h,dprCap){
+  resize(w,h,dprCap,insets){
     const d=clamp(Math.min(window.devicePixelRatio||1,dprCap||1.5),1,1.5);
     this.dpr=d;
     this.w=w;this.h=h;
+    // Landscape fullscreen: o canvas preenche sob o notch, mas radar,
+    // rumo e armas respeitam a safe-area medida pelo shell.
+    const ins=insets||{};
+    const px=v=>clamp(Number.isFinite(+v)?+v:0,0,96);
+    this.insets={top:px(ins.top),right:px(ins.right),bottom:px(ins.bottom),left:px(ins.left)};
     this.c.width=Math.round(w*d);this.c.height=Math.round(h*d);
     this.g.setTransform(d,0,0,d,0,0);
   }
@@ -86,7 +91,7 @@ class Hud{
     this._drawReticle(g,f,view,e,u,C,cx,cy,w,h,text,line);
 
     // ─── Heading, top-centre: number + neighbouring cardinals, no tape ───
-    const hy=32*u;
+    const hy=this.insets.top+32*u;
     this._drawHeading(g,hdg,u,C,cx,hy,text,line);
 
     // ─── Speed (left) / altitude (right): bare numbers, no boxes ───
@@ -335,7 +340,7 @@ class Hud{
     // (top edge at ~64 px, clear of the touch clusters). No label, no
     // labelled rings: contacts, selected target, threat, waypoint only.
     const range=12000;
-    const rr=clamp(50*u,26,62),rx=16*u+rr,ry=64+rr;
+    const rr=clamp(50*u,26,62),rx=this.insets.left+16*u+rr,ry=this.insets.top+64+rr;
     g.shadowBlur=0;
     g.fillStyle=C.radarBg;
     g.beginPath();g.arc(rx,ry,rr,0,Math.PI*2);g.fill();
@@ -393,7 +398,7 @@ class Hud{
     // the combat cluster instead of hiding underneath it.
     const touch=document.body.classList.contains('touch-controls');
     const clear=touch?(h>w?64:Math.min(248,w*0.32)):0;
-    const right=w-16*u-clear,wy=h-20*u;
+    const right=w-this.insets.right-16*u-clear,wy=h-this.insets.bottom-20*u;
     const heatCol=combat.overheated||combat.cannonAmmo<=0?C.warn
       :combat.cannonHeat>0.7?C.caut:C.prim;
     const dots='●'.repeat(clamp(combat.missileAmmo,0,4))
