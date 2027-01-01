@@ -285,8 +285,21 @@ class Game{
       document.body.appendChild(el);this.perf.overlay=el;
     }
     this.camVel=[0,0,0]; // smooth chase acceleration feel
-    this.applySettings();this.bindUI();this.resize();this.show('menu');
-    addEventListener('resize',()=>this.resize());
+    this.stage=null;this.aspect=1;this._portraitK=0;this._pitchUp=null;
+    this.applySettings();this.bindUI();this.resize(true);this.show('menu');
+    // VERTICAL FIRST: barra de URL do Chrome Android dispara resize com
+    // salto de altura; debounce + visualViewport evitam realocar buffers
+    // no meio do voo. Variação <=2px não realoca nada.
+    addEventListener('resize',()=>this._scheduleResize());
+    if(typeof visualViewport!=='undefined'&&visualViewport.addEventListener)
+      visualViewport.addEventListener('resize',()=>this._scheduleResize());
+    document.addEventListener('fullscreenchange',()=>{
+      if(!document.fullscreenElement&&typeof screen!=='undefined'&&
+         screen.orientation&&screen.orientation.unlock){
+        try{screen.orientation.unlock();}catch(_){}
+      }
+      this._scheduleResize();
+    });
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='flying')this.pause();});
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('O contexto gráfico foi perdido. Recarregue a página para continuar.');});
     requestAnimationFrame(t=>this.frame(t));
@@ -338,17 +351,61 @@ class Game{
     this.flight&&(this.flight.opts=s);
     this.save();
   }
-  resize(){
-    const w=innerWidth,h=innerHeight;
+  _scheduleResize(){
+    if(this._resizeTimer)clearTimeout(this._resizeTimer);
+    this._resizeTimer=setTimeout(()=>{this._resizeTimer=null;this.resize();},120);
+  }
+  _safeInsets(){
+    const ins={top:0,bottom:0,left:0,right:0};
+    try{
+      if(typeof getComputedStyle==='function'){
+        const cs=getComputedStyle(document.documentElement);
+        const px=n=>parseFloat(cs.getPropertyValue(n))||0;
+        ins.top=px('--sat');ins.bottom=px('--sab');
+        ins.left=px('--sal');ins.right=px('--sar');
+      }
+    }catch(_){}
+    return ins;
+  }
+  resize(force){
+    const vv=(typeof visualViewport!=='undefined'&&visualViewport.width)
+      ?visualViewport:null;
+    const vw=Math.round(vv?vv.width:innerWidth),vh=Math.round(vv?vv.height:innerHeight);
+    if(!force&&this._viewW!=null&&Math.abs(vw-this._viewW)<=2&&
+       Math.abs(vh-this._viewH)<=2)return;
+    this._viewW=vw;this._viewH=vh;
+    const coarse=typeof matchMedia==='function'&&
+      matchMedia('(pointer:coarse)').matches;
+    const stage=stageFor(vw,vh,coarse);
+    this.stage=stage;this.aspect=stage.aspect;
+    this._portraitTarget=portraitFactor(stage.aspect);
+    if(this._portraitK==null||force)this._portraitK=this._portraitTarget;
+    const root=document.documentElement;
+    if(root&&root.style&&root.style.setProperty){
+      root.style.setProperty('--stage-x',stage.x+'px');
+      root.style.setProperty('--stage-y',stage.y+'px');
+      root.style.setProperty('--stage-w',stage.w+'px');
+      root.style.setProperty('--stage-h',stage.h+'px');
+      root.style.setProperty('--stage-right',(vw-stage.x-stage.w)+'px');
+      root.style.setProperty('--stage-bottom',(vh-stage.y-stage.h)+'px');
+    }
+    const w=stage.w,h=stage.h;
     let d=Math.min(window.devicePixelRatio||1,this.q.dpr)*this.scale;
     d=Math.min(d,Math.sqrt(this.q.maxPx/(w*h)));
     this.canvas.width=Math.max(2,Math.round(w*d));this.canvas.height=Math.max(2,Math.round(h*d));
-    // Skyline: HUD entra no mesmo orçamento do GL (era DPR 2 fixo, fora do
-    // adaptativo — suspeito nº 1 dos 60 FPS). Piso de legibilidade 1,0 e
-    // teto 1,5: em 780x360 cai de ~1,12 Mpx para ~0,44-0,63 Mpx/frame.
+    // HUD no orçamento do GL + teto próprio de megapixels (layout.js).
     const hudDpr=clamp(Math.min(window.devicePixelRatio||1,Math.max(1,d*1.2)),1,1.5);
-    this.hud.resize(w,h,hudDpr);
-    document.body.classList.toggle('portrait',h>w);
+    this.insets=this._safeInsets();
+    this.hud.resize(w,h,hudDpr,this.insets);
+    if(root&&root.style&&root.style.setProperty)
+      root.style.setProperty('--toast-y',
+        layoutFor(w,h,this.insets,false,1).toast.y+'px');
+    document.body.classList.toggle('portrait',stage.aspect<LANDSCAPE_ASPECT);
+    document.body.classList.toggle('stage-wide',stage.w>640);
+    if(this.input&&this.input.setLookScale){
+      const vfov=65*DEG,hfov=hfovDeg(65,stage.aspect)*DEG;
+      this.input.setLookScale(lookSensitivity(w,h,hfov,vfov));
+    }
   }
   // ---------- UI ----------
   show(name){
@@ -597,7 +654,14 @@ class Game{
       if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});return;}
       const p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();
       if(!p){this.toast('Tela cheia indisponível aqui');return;}
-      p.then(()=>{try{screen.orientation.lock('landscape').catch(()=>{});}catch(_){}}).catch(()=>this.toast('Tela cheia indisponível aqui'));
+      // VERTICAL FIRST: trava em retrato só após o fullscreen resolver;
+      // rejeição/ausência (iPhone) é silenciosa — o layout retrato já
+      // funciona sem trava, sem erro na tela nem distorção.
+      p.then(()=>{try{
+        const lock=screen.orientation&&screen.orientation.lock&&
+          screen.orientation.lock('portrait');
+        if(lock&&lock.catch)lock.catch(()=>{});
+      }catch(_){}}).catch(()=>this.toast('Tela cheia indisponível aqui'));
     }catch(_){this.toast('Tela cheia indisponível aqui');}
   }
   startMission(id){
@@ -640,6 +704,7 @@ class Game{
     this.applyAdaptLevel(false);this.resize();
     this.input.release();this.input.setThrottle(missionId?0.8:where==='air'?0.7:0);
     this.input.look.yaw=this.input.look.pitch=0;this.input.look.zoom=1;
+    this._pitchUp=null;this._portraitK=this._portraitTarget||0;
     this.particles=[];this.debris=[];this.state='flying';this.crashTimer=0;this.blend=1;this.from=null;this.acc=0;this.cineSpot=null;
     this.chaseQ=this.flight.q.slice();
     this.objectives=this.tutorial?[
@@ -1136,19 +1201,41 @@ class Game{
   updateCamera(dt,pos,q){
     const f=this.flight,look=this.input.look,d=this.def();
     let off,rot,fov=62*DEG,cockpit=false;
+    // VERTICAL FIRST: fator retrato suavizado (girar o aparelho no voo
+    // não dá salto de FOV/distância) e pitch-up suavizado também no
+    // fator look.yaw — sem tranco quando o olhar orbita. Em paisagem
+    // (aspecto >=1,07) k=0 e tudo abaixo é bit-idêntico ao anterior.
+    const aspect=this.aspect||((this.stage&&this.stage.aspect)||1);
+    const kTarget=this._portraitTarget==null?portraitFactor(aspect):this._portraitTarget;
+    if(this._portraitK==null)this._portraitK=kTarget;
+    else if(dt>0)this._portraitK+=(kTarget-this._portraitK)*(1-Math.exp(-dt*6));
+    const k=this._portraitK;
+    const distMul=1+(chaseDistMul(aspect)-1)*k;
+    const pitchTarget=chasePitchUp(aspect)*Math.max(0,Math.cos(look.yaw));
+    if(this._pitchUp==null)this._pitchUp=pitchTarget;
+    else if(dt>0)this._pitchUp+=(pitchTarget-this._pitchUp)*(1-Math.exp(-dt*6));
+    const vfovComp=(baseDeg,hTargetDeg,capDeg)=>
+      lerp(baseDeg,vfovForAspect(baseDeg,aspect,hTargetDeg,capDeg),k);
     if(this.state==='menu'){
-      this.menuAngle+=dt*0.09+0;const a=this.menuAngle+look.yaw,r=(d.twin?25:21)*look.zoom;
+      this.menuAngle+=dt*0.09+0;const a=this.menuAngle+look.yaw;
+      const r=(d.twin?25:21)*look.zoom*distMul;
       off=[Math.sin(a)*r,3.2+look.pitch*-6,Math.cos(a)*r];
-      // shift the look point so the aircraft sits beside the menu panel
-      const aspect=innerWidth/innerHeight,right=[Math.cos(a),0,-Math.sin(a)];
-      const shift=aspect>1.2?V.mul(right,-r*(innerHeight<520?0.36:0.26)):[0,0,0];
-      rot=Q.look(V.sub(V.add(shift,[0,aspect>1.2?-0.4:-5,0]),off),[0,1,0]);fov=48*DEG;
+      // Paisagem: aeronave ao lado do menu. Retrato: mira interpolada
+      // para a aeronave ocupar a faixa reservada (~30% da altura).
+      const right=[Math.cos(a),0,-Math.sin(a)];
+      const stageH=this.stage?this.stage.h:innerHeight;
+      const shift=aspect>1.2?V.mul(right,-r*(stageH<520?0.36:0.26)):[0,0,0];
+      const targetY=lerp(aspect>1.2?-0.4:-5,-11,k);
+      rot=Q.look(V.sub(V.add(shift,[0,targetY,0]),off),[0,1,0]);
+      fov=k===0?48*DEG:clamp(vfovComp(48,58,VFOV_CAP_MENU_DEG)*look.zoom,30,104)*DEG;
     }else if(this.camMode===0){
       cockpit=true;
       off=Q.rot(q,d.eye);
       if(!look.dragging){look.yaw*=Math.exp(-dt*0.5);look.pitch*=Math.exp(-dt*0.5);}
       rot=Q.mul(q,Q.mul(Q.axis([0,1,0],clamp(look.yaw,-2.6,2.6)),Q.axis([1,0,0],look.pitch)));
-      fov=clamp((67+clamp(f.ias/70,0,9))*look.zoom,42,88)*DEG;
+      {const base=67+clamp(f.ias/70,0,9);
+       fov=clamp(vfovComp(base,72,VFOV_CAP_COCKPIT_DEG)*look.zoom,
+                 lerp(42,30,k),lerp(88,104,k))*DEG;}
     }else if(this.camMode===1){
       // Chase: lagged follow, banks with aircraft, mild acceleration push
       const chaseSpeed=f.onGround?3.4:clamp(5.2+f.ias/300,5.2,8.6); // tighter follow, less swim
@@ -1164,7 +1251,7 @@ class Game{
       const base=Q.mul(this.chaseQ,orbit);
       const speedFactor=1+clamp(f.ias/1400,0,0.35);
       const gPull=clamp((f.G-1)*0.35,-0.6,1.2);
-      const dist=(d.twin?22:18.5)*look.zoom*speedFactor;
+      const dist=(d.twin?22:18.5)*look.zoom*speedFactor*distMul;
       // lag camera offset slightly opposite to velocity for speed sensation
       const accel=dt>0?(f.ias-(this._prevIas==null?f.ias:this._prevIas))/dt:0;
       const desired=[0,dist*(0.18+gPull*0.04),dist+clamp(accel*0.06,-2.5,3.5)];
@@ -1173,13 +1260,17 @@ class Game{
       off=Q.rot(base,this.camVel);
       const target=Q.rot(base,[0,1.6+gPull*0.3,-5.5]);
       rot=Q.look(V.sub(target,off),Q.rot(base,[0,1,0]));
+      // Avião no terço inferior sem lens shift (HUD/céu acompanham).
+      if(this._pitchUp)rot=Q.mul(rot,Q.axis([1,0,0],this._pitchUp));
       // Speed FOV: wider with IAS plus an afterburner/acceleration kick.
       const accelKick=clamp(accel*0.05,0,4); // normalizado por dt: independente de fps
-      fov=clamp((60+clamp(f.ias/52,0,16)+(f.boosting||f.spool>0.88?3.5:0)+accelKick)*look.zoom,44,84)*DEG;
+      {const base=60+clamp(f.ias/52,0,16)+(f.boosting||f.spool>0.88?3.5:0)+accelKick;
+       fov=clamp(vfovComp(base,66+(base-60)*0.55,VFOV_CAP_CHASE_DEG)*look.zoom,
+                 lerp(44,30,k),lerp(84,102,k))*DEG;}
     }else{
       // cinematic: fixed fly-by positions while airborne, slow orbit on the ground
       if(f.tas<45){
-        this.menuAngle+=dt*0.12;const a=this.menuAngle+look.yaw,r=24*look.zoom;
+        this.menuAngle+=dt*0.12;const a=this.menuAngle+look.yaw,r=24*look.zoom*distMul;
         off=[Math.sin(a)*r,3-look.pitch*8,Math.cos(a)*r];
       }else{
         if(!this.cineSpot||V.len(V.sub(this.cineSpot,pos))>Math.max(230,f.tas*2.2)){
@@ -1190,7 +1281,9 @@ class Game{
         off=V.sub(this.cineSpot,pos);
       }
       rot=Q.look(V.mul(off,-1),[0,1,0]);
-      fov=clamp(2*Math.atan(16*look.zoom/Math.max(10,V.len(off))),10*DEG,55*DEG);
+      {const baseDeg=clamp(2*Math.atan(16/Math.max(10,V.len(off)))/DEG,10,55);
+       fov=k===0?clamp(2*Math.atan(16*look.zoom/Math.max(10,V.len(off))),10*DEG,55*DEG)
+         :clamp(vfovComp(baseDeg,54,VFOV_CAP_MENU_DEG)*look.zoom,30,104)*DEG;}
     }
     // Padlock: segurar olha o alvo selecionado — só a câmera; a trava do
     // míssil continua no nariz (1,15 s intactos).
@@ -1576,7 +1669,7 @@ class Game{
       puffs:Math.max(2,Math.round(base.puffs*L.puffMul))});
     this.particleCap=L.particleCap;
     if(this.combat)this.combat.perfCap=L.perfCap;
-    if(resize)this.resize();
+    if(resize)this.resize(true); // escala adaptativa mudou: realoca
   }
   adapt(frameMs,dt){
     if(!(dt>0)||!(frameMs>0))return;

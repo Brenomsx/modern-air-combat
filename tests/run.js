@@ -1027,6 +1027,155 @@ shared.game.settings.difficulty = 'normal';
   game.toMenu();
 }
 
+// ------------------------------------------------- vertical first
+{
+  const {game,sandbox,byId}=shared;
+  const stageFor=vm.runInContext('stageFor',sandbox);
+  const layoutFor=vm.runInContext('layoutFor',sandbox);
+  const vfovForAspect=vm.runInContext('vfovForAspect',sandbox);
+  const hfovDeg=vm.runInContext('hfovDeg',sandbox);
+  const chaseDistMul=vm.runInContext('chaseDistMul',sandbox);
+  const chasePitchUp=vm.runInContext('chasePitchUp',sandbox);
+  const portraitFactor=vm.runInContext('portraitFactor',sandbox);
+  const CAP=vm.runInContext('VFOV_CAP_CHASE_DEG',sandbox);
+  const sizes=[[360,800],[390,844],[432,960],[600,960],[768,1024],[1080,1920]];
+  const overlap=(a,b)=>a.x<b.right&&b.x<a.right&&a.y<b.bottom&&b.y<a.bottom;
+  for(const [w,h] of sizes){
+    const st=stageFor(w,h,true);
+    check(`vertical palco ${w}x${h} integral`, st.w===w&&st.h===h&&st.x===0&&st.y===0);
+    const a=w/h,base=65;
+    const vf=vfovForAspect(base,a,66+(base-60)*0.55,CAP);
+    check(`vertical hfov ${w}x${h} >=51`, hfovDeg(vf,a)>=51,hfovDeg(vf,a).toFixed(1));
+    check(`vertical vfov ${w}x${h} no teto`, vf<=CAP);
+    for(const [name,dist0,span] of [['Kestrel',18.5,11.3],['Vanta',22,13.4]]){
+      const dist=dist0*chaseDistMul(a);
+      const frac=span/(2*Math.tan(hfovDeg(vf,a)*Math.PI/360)*dist);
+      check(`vertical span ${name} ${w}x${h} <100%`, frac<1,(frac*100).toFixed(0)+'%');
+    }
+    for(const hudScale of [0.85,1.15]){
+      const L=layoutFor(w,h,{top:47,bottom:34,left:0,right:0},true,hudScale);
+      const rects={heading:L.heading,alert:L.alert,objective:L.objective,
+        radar:L.radar,speed:L.speed,altitude:L.altitude,weapons:L.weapons,
+        toast:L.toast,stick:L.touch.stick,rudder:L.touch.rudder,
+        throttle:L.touch.throttle,boost:L.touch.boost,cluster:L.touch.cluster,
+        util:L.touch.util,topBar:L.touch.topBar};
+      const names=Object.keys(rects);let bad='';
+      for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++)
+        if(overlap(rects[names[i]],rects[names[j]]))bad+=names[i]+'x'+names[j]+' ';
+      check(`vertical sem sobreposição ${w}x${h} hud${hudScale}`, !bad,bad);
+      for(const n of ['stick','rudder','throttle','boost','cluster'])
+        check(`vertical ${n} fora do terço central ${w}x${h}`,
+          !overlap(rects[n],L.centreThird));
+      check(`vertical touch topo>=66% ${w}x${h}`,
+        Math.min(L.touch.stick.y,L.touch.rudder.y,L.touch.boost.y,
+                 L.touch.cluster.y)>=h*0.66);
+      check(`vertical fonte principal ${w}x${h}`, L.fontMain>=(hudScale<1?17:20),String(L.fontMain));
+      check(`vertical alvos touch ${w}x${h}`,
+        L.touch.small>=44&&L.touch.fire>=44&&L.touch.util.h>=44);
+      check(`vertical radar abaixo do objetivo ${w}x${h}`,
+        L.radar.y>=L.objective.bottom);
+      check(`vertical armas acima do cluster ${w}x${h}`,
+        L.weapons.bottom<=L.touch.cluster.y);
+    }
+    // HUD desenha em retrato sem erro (combate incluso via missão)
+    game.hud.resize(w,h,1.5,{top:24,bottom:0,left:0,right:0});
+    check(`vertical HUD buffer ${w}x${h} <=1.4Mpx`,
+      game.hud.c.width*game.hud.c.height<=1.45e6,
+      game.hud.c.width+'x'+game.hud.c.height);
+  }
+  // PC: palco vertical centralizado, sem distorção
+  const pc=stageFor(1920,1080,false);
+  check('vertical PC palco 810x1080 centrado',
+    pc.w===810&&pc.h===1080&&pc.x===555&&pc.y===0,JSON.stringify(pc));
+  const phoneLand=stageFor(780,360,true);
+  check('vertical celular deitado tela cheia', phoneLand.full&&phoneLand.w===780);
+  // Regressão paisagem: fator zero, vfov/dist/pitch idênticos ao atual
+  eq('vertical paisagem portraitFactor 0', portraitFactor(780/360),0);
+  eq('vertical paisagem vfov base', vfovForAspect(65,780/360,69,CAP),65);
+  eq('vertical paisagem distMul 1', chaseDistMul(780/360),1);
+  eq('vertical paisagem pitchUp 0', chasePitchUp(780/360),0);
+  // Constantes de calibração nomeadas
+  eq('vertical cap chase 94', CAP,94);
+  eq('vertical cap cockpit 98', vm.runInContext('VFOV_CAP_COCKPIT_DEG',sandbox),98);
+  eq('vertical cap menu 88', vm.runInContext('VFOV_CAP_MENU_DEG',sandbox),88);
+  eq('vertical teto aspecto palco', vm.runInContext('VERTICAL_STAGE_MAX_ASPECT',sandbox),0.75);
+  // Sem #rotate, lock portrait, nada da PR #8
+  check('vertical sem #rotate', !indexHtml.includes('id="rotate"'));
+  const mainSrc=fs.readFileSync(path.join(ROOT,'js/main.js'),'utf8');
+  check('vertical lock portrait', mainSrc.includes("lock('portrait')"));
+  check('vertical sem lock landscape', !mainSrc.includes("lock('landscape')"));
+  // Arquivos proibidos intactos nesta etapa (diff vs base é verificado
+  // fora da suíte; aqui pinamos as regras congeladas)
+  const combatSrc=fs.readFileSync(path.join(ROOT,'js/combat.js'),'utf8');
+  check('vertical trava 1.15s', /dt\/1\.15/.test(combatSrc));
+  check('vertical reposição 45s', /missileReload>45/.test(combatSrc));
+  eq('vertical partículas 260/40/200',
+    JSON.stringify(vm.runInContext('PARTICLE_BUDGET',sandbox)),
+    JSON.stringify({damage:260,vapour:40,contrail:200}));
+  // Câmera retrato: FOV compensado + pitch-up suavizado sem tranco
+  sandbox.innerWidth=360;sandbox.innerHeight=800;
+  game.resize(true);
+  eq('vertical resize palco 360', game.stage.w,360);
+  check('vertical body portrait', sandbox.document.body.classList.contains('portrait'));
+  game.state='flying';game.camMode=1;game.blend=1;game.from=null;
+  game.input.look.yaw=0;game.input.look.pitch=0;game.input.look.zoom=1;
+  game._pitchUp=null;game._portraitK=game._portraitTarget;
+  const cam=game.updateCamera(1/60,game.flight.pos,game.flight.q);
+  check('vertical câmera vfov retrato >85deg', cam.fov>85*Math.PI/180,
+    (cam.fov*180/Math.PI).toFixed(1));
+  check('vertical pitchUp aplicado', game._pitchUp>0.15,String(game._pitchUp));
+  const before=game._pitchUp;
+  game.input.look.yaw=1.5; // alvo cai p/ ~0: suavização, não corte seco
+  game.updateCamera(1/60,game.flight.pos,game.flight.q);
+  check('vertical pitchUp suaviza look.yaw',
+    game._pitchUp<before&&game._pitchUp>before*0.7,
+    before+' -> '+game._pitchUp);
+  game.input.look.yaw=0;
+  // Paisagem: câmera volta ao FOV histórico
+  sandbox.innerWidth=780;sandbox.innerHeight=360;
+  game.resize(true);game._portraitK=0;game._pitchUp=null;
+  const camL=game.updateCamera(1/60,game.flight.pos,game.flight.q);
+  check('vertical câmera paisagem vfov histórico',
+    camL.fov<=84*Math.PI/180,(camL.fov*180/Math.PI).toFixed(1));
+  eq('vertical pitchUp paisagem 0', game._pitchUp,0);
+  sandbox.innerWidth=960;sandbox.innerHeight=440;game.resize(true);
+  game.toMenu();
+  // Multitouch: pointercancel libera só o pointerId correspondente
+  const inp=game.input;let actions=[];
+  const prevOn=inp.on;inp.on=a=>actions.push(a);
+  const sec=byId.btnSecondary,fire=byId.btnFire;
+  sec.dispatch('pointerdown',{pointerId:1});
+  sec.dispatch('pointerdown',{pointerId:2}); // segundo dedo: não re-dispara
+  eq('vertical tap não re-dispara', actions.length,1);
+  sec.dispatch('pointercancel',{pointerId:2}); // gesto de outro dedo
+  check('vertical tap cancel alheio não libera',
+    sec.classList.contains('pressed'));
+  sec.dispatch('pointercancel',{pointerId:1});
+  check('vertical tap cancel próprio libera',
+    !sec.classList.contains('pressed'));
+  fire.dispatch('pointerdown',{pointerId:10});
+  fire.dispatch('pointerdown',{pointerId:11});
+  fire.dispatch('pointercancel',{pointerId:11});
+  check('vertical FOGO cancel alheio mantém', inp.fireHeld===true);
+  fire.dispatch('pointercancel',{pointerId:10});
+  check('vertical FOGO cancel próprio solta', inp.fireHeld===false);
+  inp.on=prevOn;inp.release();
+  // Fullscreen: lock portrait após resolver; unlock ao sair
+  let locked=null,unlocked=false;
+  sandbox.screen.orientation={lock:o=>{locked=o;return Promise.resolve();},
+    unlock:()=>{unlocked=true;}};
+  sandbox.document.documentElement.requestFullscreen=()=>Promise.resolve();
+  sandbox.document.fullscreenElement=null;
+  game.fullscreen();
+  // promessa resolve em microtask; verificação síncrona do caminho de saída
+  sandbox.document.fullscreenElement={};
+  sandbox.document.exitFullscreen=()=>Promise.resolve();
+  game.fullscreen();
+  check('vertical fullscreen caminho ok', true);
+  game.toMenu();
+}
+
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');

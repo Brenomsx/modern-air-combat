@@ -29,17 +29,20 @@ class Hud{
   constructor(canvas){
     this.c=canvas;
     this.g=canvas.getContext('2d');
-    this.w=0;this.h=0;this.dpr=1;this.scale=1;
+    this.w=0;this.h=0;this.dpr=1;this.scale=1;this.insets={top:0,bottom:0,left:0,right:0};
     this.reduceFlash=false; // set externally from settings
     this._fontCache={};
   }
   // Skyline: o HUD entra no orçamento de resolução do GL (o shell passa o
   // teto; piso de legibilidade 1,0). Antes era DPR 2 fixo, fora do
   // adaptativo — ~1,12 Mpx/frame em 780x360 redesenhados com shadowBlur.
-  resize(w,h,dprCap){
-    const d=clamp(Math.min(window.devicePixelRatio||1,dprCap||1.5),1,1.5);
+  resize(w,h,dprCap,insets){
+    // Teto próprio de megapixels: 1080x1920 não redesenha 2,3-4,6 Mpx.
+    const d=clamp(Math.min(window.devicePixelRatio||1,dprCap||1.5,
+      Math.sqrt(HUD_MAX_PIXELS/Math.max(1,w*h))),0.5,1.5);
     this.dpr=d;
     this.w=w;this.h=h;
+    if(insets)this.insets=insets;
     this.c.width=Math.round(w*d);this.c.height=Math.round(h*d);
     this.g.setTransform(d,0,0,d,0,0);
   }
@@ -50,8 +53,19 @@ class Hud{
     this.clear();
     const e=Q.toEuler(f.q);
     const hdg=((e.psi/DEG)+360)%360;
-    // UI scale: tight on phones, readable on desktop (unchanged formula)
-    const u=clamp(Math.min(w,h*1.65)/920,0.52,1.2)*(this.scale||1);
+    // VERTICAL FIRST: zonas do layoutFor (fonte única). Retrato usa
+    // escala própria (número principal >=20px em celular); paisagem
+    // mantém a fórmula histórica.
+    const touch=document.body.classList.contains('touch-controls');
+    const ins=this.insets||{};
+    const key=w+'x'+h+'|'+ins.top+','+ins.bottom+','+ins.left+','+ins.right+
+      '|'+(touch?1:0)+'|'+(this.scale||1);
+    if(this._layoutKey!==key){
+      this._layoutKey=key;
+      this.layout=layoutFor(w,h,ins,touch,this.scale||1);
+    }
+    const L=this.layout;
+    const u=L.u,portrait=L.portrait;
     const now=performance.now();
     const cx=w/2,cy=h/2;
     const kt=f.ias*1.944;
@@ -60,7 +74,7 @@ class Hud{
 
     // Helpers — mono for numbers (tabular), light sans for labels/alerts.
     const text=(t,x,y,s,align='center',col=C.prim,weight=600,mono=true,ls=0)=>{
-      const px=Math.max(7,Math.round(s*u));
+      const px=Math.max(L.fontFloor,Math.round(s*u));
       const fk=weight+'|'+px+'|'+(mono?1:0);
       g.font=this._fontCache[fk]||(this._fontCache[fk]=
         `${weight} ${px}px ${mono?HUD_MONO:HUD_SANS}`);
@@ -83,16 +97,15 @@ class Hud{
     // ─── Centre reticle: boresight + flight-path marker ───
     // Pitch ladder only in the cockpit, thin and short; outside views get
     // just the discreet symbol.
-    this._drawReticle(g,f,view,e,u,C,cx,cy,w,h,text,line);
+    this._drawReticle(g,f,view,e,u,C,cx,cy,w,h,text,line,L);
 
     // ─── Heading, top-centre: number + neighbouring cardinals, no tape ───
-    const hy=32*u;
+    const hy=L.heading.cy;
     this._drawHeading(g,hdg,u,C,cx,hy,text,line);
 
     // ─── Speed (left) / altitude (right): bare numbers, no boxes ───
-    const sideOff=w*0.19;
-    this._drawSpeed(g,kt,cx-sideOff,cy,u,C,text,f);
-    this._drawAlt(g,ft,aglFt,cx+sideOff,cy,u,C,text,f);
+    this._drawSpeed(g,kt,L.speed.cx,L.speed.cy,u,C,text,f,L);
+    this._drawAlt(g,ft,aglFt,L.altitude.cx,L.altitude.cy,u,C,text,f,L);
 
     // ─── Integrity thread under the reticle + contextual PC / G ───
     this._drawIntegrity(g,f,u,C,cx,cy,text);
@@ -100,10 +113,10 @@ class Hud{
     // ─── Combat layer: only with a mission, live enemies or a threat ───
     const enemies=combat?combat.aliveEnemies():null;
     if(combat&&(combat.mission||enemies.length||combat.threat>0))
-      this._drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now);
+      this._drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now,L);
 
     // ─── One alert at a time, upper-centre, by priority ───
-    this._drawAlert(g,f,warnings,combat,u,C,cx,hy+34*u,text,line,now);
+    this._drawAlert(g,f,warnings,combat,u,C,cx,L.alert.cy,text,line,now);
 
     // ─── Landing slope cue (only when relevant; logic unchanged) ───
     if(view.cockpit){
@@ -119,7 +132,7 @@ class Hud{
     g.globalAlpha=1;
   }
 
-  _drawReticle(g,f,view,e,u,C,cx,cy,w,h,text,line){
+  _drawReticle(g,f,view,e,u,C,cx,cy,w,h,text,line,L){
     const inv=Q.conj(view.q);
     const focal=(h/2)/Math.tan(view.fov/2);
     const project=dir=>{
@@ -131,8 +144,10 @@ class Hud{
       // Thin, short pitch ladder: ±40° in 10° steps, narrow segments.
       const dirAt=(az,el)=>[Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el)];
       g.save();
-      const clipW=Math.min(w*0.44,380*u);
-      g.beginPath();g.rect(cx-clipW/2,h*0.14,clipW,h*0.54);g.clip();
+      const clipW=L&&L.portrait?Math.min(w*0.62,420*u):Math.min(w*0.44,380*u);
+      const bandTop=L&&L.portrait?h*0.18:h*0.14;
+      const bandH=L&&L.portrait?h*0.44:h*0.54;
+      g.beginPath();g.rect(cx-clipW/2,bandTop,clipW,bandH);g.clip();
       g.strokeStyle=C.dim;
       for(let p=-40;p<=40;p+=10){
         if(p===0)continue;
@@ -140,7 +155,7 @@ class Hud{
           const a=project(dirAt(e.psi+s*1.4*DEG,p*DEG));
           const b=project(dirAt(e.psi+s*6*DEG,p*DEG));
           if(!a||!b)continue;
-          if(a[1]<h*0.13||a[1]>h*0.69)continue; // outside the ladder band
+          if(a[1]<bandTop-4||a[1]>bandTop+bandH+4)continue;
           if(p<0)g.setLineDash([4,4]);
           line(a[0],a[1],b[0],b[1],1.1);
           g.setLineDash([]);
@@ -194,22 +209,28 @@ class Hud{
     text(String(Math.round(hdg)%360).padStart(3,'0'),cx,hy,17,'center',C.prim,600);
   }
 
-  _drawSpeed(g,kt,x,y,u,C,text,f){
-    const num=String(Math.round(kt));
-    text(num,x,y,24,'center',C.prim,600);
-    g.font=`600 ${Math.max(7,Math.round(24*u))}px ${HUD_MONO}`;
-    const half=g.measureText(num).width/2;
-    text('KT',x+half+5*u,y-7*u,10,'left',C.dim,600,false,1);
-    if(f.mach>0.45) // Mach only when it starts to matter
+  _drawSpeed(g,kt,x,y,u,C,text,f,L){
+    const num=String(Math.round(kt)),size=L&&L.portrait?26:24;
+    if(L&&L.portrait)text('KT',x,y-20*u,10,'center',C.dim,600,false,2);
+    text(num,x,y,size,'center',C.prim,600);
+    if(!(L&&L.portrait)){
+      g.font=`600 ${Math.max(7,Math.round(24*u))}px ${HUD_MONO}`;
+      const half=g.measureText(num).width/2;
+      text('KT',x+half+5*u,y-7*u,10,'left',C.dim,600,false,1);
+    }
+    if(f.mach>0.45)
       text('M '+f.mach.toFixed(2),x,y+19*u,11,'center',C.soft,500);
   }
 
-  _drawAlt(g,ft,aglFt,x,y,u,C,text,f){
-    const num=String(Math.round(ft));
-    text(num,x,y,24,'center',C.prim,600);
-    g.font=`600 ${Math.max(7,Math.round(24*u))}px ${HUD_MONO}`;
-    const half=g.measureText(num).width/2;
-    text('FT',x+half+5*u,y-7*u,10,'left',C.dim,600,false,1);
+  _drawAlt(g,ft,aglFt,x,y,u,C,text,f,L){
+    const num=String(Math.round(ft)),size=L&&L.portrait?26:24;
+    if(L&&L.portrait)text('FT',x,y-20*u,10,'center',C.dim,600,false,2);
+    text(num,x,y,size,'center',C.prim,600);
+    if(!(L&&L.portrait)){
+      g.font=`600 ${Math.max(7,Math.round(24*u))}px ${HUD_MONO}`;
+      const half=g.measureText(num).width/2;
+      text('FT',x+half+5*u,y-7*u,10,'left',C.dim,600,false,1);
+    }
     if(!f.onGround&&aglFt<2000) // height above ground only when low
       text('SOLO '+Math.round(aglFt),x,y+19*u,11,'center',
         aglFt<500?C.caut:C.soft,500);
@@ -241,7 +262,7 @@ class Hud{
         Math.abs(f.G)>6?C.caut:C.soft,600,true,1);
   }
 
-  _drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now){
+  _drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now,L){
     const focal=(h/2)/Math.tan(view.fov/2);
     const inv=Q.conj(view.q);
     const project=pos=>{
@@ -253,8 +274,10 @@ class Hud{
     const chevron=(pos,col,size)=>{
       const rel=Q.rot(inv,V.sub(pos,view.pos));
       const ang=Math.atan2(rel[0],-rel[2]); // bottom of screen = behind
-      const ex=clamp(cx+Math.sin(ang)*Math.min(w,h)*0.44,24,w-24);
-      const ey=clamp(cy-Math.cos(ang)*Math.min(w,h)*0.38,24,h-24);
+      const ex=clamp(cx+Math.sin(ang)*(L&&L.portrait?w*0.44:Math.min(w,h)*0.44),24,w-24);
+      const ey=clamp(cy-Math.cos(ang)*(L&&L.portrait?h*0.44:Math.min(w,h)*0.38),
+        L&&L.portrait?L.objective.bottom+16:24,
+        L&&L.portrait?L.touch.cluster.y-24:h-24);
       let dx=ex-cx,dy=ey-cy;
       const dl=Math.hypot(dx,dy)||1;dx/=dl;dy/=dl;
       g.strokeStyle=col;
@@ -335,7 +358,8 @@ class Hud{
     // (top edge at ~64 px, clear of the touch clusters). No label, no
     // labelled rings: contacts, selected target, threat, waypoint only.
     const range=12000;
-    const rr=clamp(50*u,26,62),rx=16*u+rr,ry=64+rr;
+    const rr=L?L.radar.r:clamp(50*u,26,62);
+    const rx=L?L.radar.cx:16*u+rr,ry=L?L.radar.cy:64+rr;
     g.shadowBlur=0;
     g.fillStyle=C.radarBg;
     g.beginPath();g.arc(rx,ry,rr,0,Math.PI*2);g.fill();
@@ -385,14 +409,14 @@ class Hud{
     }
     g.shadowBlur=0;
 
-    this._drawWeapons(g,combat,u,C,w,h);
+    this._drawWeapons(g,combat,u,C,w,h,L);
   }
 
-  _drawWeapons(g,combat,u,C,w,h){
-    // One discreet line, lower-right. On touch devices it stops short of
-    // the combat cluster instead of hiding underneath it.
+  _drawWeapons(g,combat,u,C,w,h,L){
+    if(L&&L.portrait)return this._drawWeaponsPortrait(g,combat,u,C,L);
+    // One discreet line, lower-right (paisagem, como antes).
     const touch=document.body.classList.contains('touch-controls');
-    const clear=touch?(h>w?64:Math.min(248,w*0.32)):0;
+    const clear=touch?Math.min(248,w*0.32):0;
     const right=w-16*u-clear,wy=h-20*u;
     const heatCol=combat.overheated||combat.cannonAmmo<=0?C.warn
       :combat.cannonHeat>0.7?C.caut:C.prim;
@@ -425,6 +449,54 @@ class Hud{
     // relevant (resupply thread shows the frozen 45 s rule, unchanged).
     g.shadowBlur=0;
     const th=Math.max(1.5,2*u),fy=wy+10*u;
+    if(combat.overheated||combat.cannonHeat>0.2){
+      g.fillStyle=C.thread;g.fillRect(cannonX,fy,cannonW,th);
+      g.fillStyle=heatCol;
+      g.fillRect(cannonX,fy,cannonW*clamp(combat.cannonHeat,0,1),th);
+    }
+    if(combat.missileAmmo<4){
+      g.fillStyle=C.thread;g.fillRect(mslX,fy,mslW,th);
+      g.fillStyle=C.accent;
+      g.fillRect(mslX,fy,mslW*clamp(combat.missileReload/45,0,1),th);
+    }
+    g.shadowBlur=0;
+  }
+
+  _drawWeaponsPortrait(g,combat,u,C,L){
+    // Duas linhas discretas à direita, ACIMA do cluster de combate —
+    // nunca atrás dos botões (fim do clear fixo de 64px).
+    const heatCol=combat.overheated||combat.cannonAmmo<=0?C.warn
+      :combat.cannonHeat>0.7?C.caut:C.prim;
+    const dots='●'.repeat(clamp(combat.missileAmmo,0,4))
+              +'○'.repeat(clamp(4-combat.missileAmmo,0,4));
+    const mslCol=combat.lockState==='locked'?C.warn
+      :combat.missileAmmo>0?C.prim:C.enemy;
+    const px=Math.max(9,Math.round(12*u));
+    g.font=`600 ${px}px ${HUD_MONO}`;
+    g.textAlign='left';g.textBaseline='middle';
+    const right=L.weapons.right;
+    const lines=[
+      [['CANHÃO '+Math.floor(combat.cannonAmmo),heatCol],[' · ',C.dim],
+       ['MÍSSEIS '+dots,mslCol]],
+      [['SINALIZ. '+combat.flares,combat.flares>0?C.prim:C.warn]]
+        .concat(combat.mission?[[' · ',C.dim],[combat.score+' PTS',C.soft]]:[])
+    ];
+    let cannonX=0,cannonW=0,mslX=0,mslW=0;
+    lines.forEach((segs,li)=>{
+      const y=L.weapons.y+10+li*19;
+      let total=0;for(const [t] of segs)total+=g.measureText(t).width;
+      let x=right-total;
+      segs.forEach(([t,col],i)=>{
+        const tw=g.measureText(t).width;
+        if(li===0&&i===0){cannonX=x;cannonW=tw;}
+        if(li===0&&i===2){mslX=x;mslW=tw;}
+        g.fillStyle='rgba(0,0,0,.55)';g.fillText(t,x+1,y+1);
+        g.fillStyle=col;g.fillText(t,x,y);
+        x+=tw;
+      });
+    });
+    g.shadowBlur=0;
+    const th=Math.max(1.5,2*u),fy=L.weapons.y+19;
     if(combat.overheated||combat.cannonHeat>0.2){
       g.fillStyle=C.thread;g.fillRect(cannonX,fy,cannonW,th);
       g.fillStyle=heatCol;

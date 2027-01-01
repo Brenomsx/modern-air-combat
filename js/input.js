@@ -15,6 +15,9 @@ class Input{
     this.fireHeld=false;
     this.kb={pitch:0,roll:0,yaw:0};
     this.look={yaw:0,pitch:0,zoom:1,dragging:false};
+    // VERTICAL FIRST: rad/px normalizado por fração de tela (shell
+    // atualiza no resize); padrão = valores históricos em 780x360.
+    this.lookScale=[0.0052,0.0036];
     // Padlock (Skyline): state only — the shell feeds the target bearing
     // via updatePadlock(); without a target the view locks to the nose.
     this.padlock={active:false,yaw:0,pitch:0};
@@ -132,16 +135,30 @@ class Input{
 
     const tap=(el,action)=>{
       if(!el)return;
+      // Guarda de pointerId: segundo dedo não re-dispara e
+      // pointercancel/gesto de borda libera só o dedo correspondente,
+      // sem derrubar outros dedos ativos (manche/FOGO/olhar).
+      let id=null,timer=null;
       el.addEventListener('pointerdown',e=>{
+        if(id!==null)return;
+        id=e.pointerId;
+        this._active[id]=el;
+        try{el.setPointerCapture(id);}catch(_){}
         e.preventDefault();
         el.classList.add('pressed');
         this.on(action);
-        setTimeout(()=>el.classList.remove('pressed'),130);
+        if(timer)clearTimeout(timer);
+        timer=setTimeout(()=>{if(id===null)el.classList.remove('pressed');},130);
       });
-      const clear=()=>el.classList.remove('pressed');
+      const clear=e=>{
+        if(e&&e.pointerId!==undefined&&e.pointerId!==id)return;
+        if(id!==null)delete this._active[id];
+        id=null;el.classList.remove('pressed');
+      };
       el.addEventListener('pointercancel',clear);
       el.addEventListener('pointerup',clear);
-      this._bindResets.push(clear);
+      el.addEventListener('lostpointercapture',clear);
+      this._bindResets.push(()=>clear(null));
     };
     holdBtn(dom.fire,()=>{this.fireHeld=true;},()=>{this.fireHeld=false;});
     tap(dom.secondary,'secondary');
@@ -168,8 +185,8 @@ class Input{
         const p=pts.get(e.pointerId);if(!p)return;
         if(pts.size===1){
           this.look.dragging=true;
-          this.look.yaw-=(e.clientX-p[0])*0.0052*this.sensitivity;
-          this.look.pitch=clamp(this.look.pitch-(e.clientY-p[1])*0.0036*this.sensitivity,-1.15,1.15);
+          this.look.yaw-=(e.clientX-p[0])*this.lookScale[0]*this.sensitivity;
+          this.look.pitch=clamp(this.look.pitch-(e.clientY-p[1])*this.lookScale[1]*this.sensitivity,-1.15,1.15);
         }
         p[0]=e.clientX;p[1]=e.clientY;
         if(pts.size===2){
@@ -186,6 +203,7 @@ class Input{
       };
       lookZone.addEventListener('pointerup',lift);
       lookZone.addEventListener('pointercancel',lift);
+      lookZone.addEventListener('lostpointercapture',lift);
     }
 
     const v=dom.view;
@@ -199,13 +217,14 @@ class Input{
       v.addEventListener('pointermove',e=>{
         const p0=pts.get(e.pointerId);if(!p0)return;
         this.look.dragging=true;
-        this.look.yaw-=(e.clientX-p0[0])*0.0052*this.sensitivity;
-        this.look.pitch=clamp(this.look.pitch-(e.clientY-p0[1])*0.0036*this.sensitivity,-1.15,1.15);
+        this.look.yaw-=(e.clientX-p0[0])*this.lookScale[0]*this.sensitivity;
+        this.look.pitch=clamp(this.look.pitch-(e.clientY-p0[1])*this.lookScale[1]*this.sensitivity,-1.15,1.15);
         p0[0]=e.clientX;p0[1]=e.clientY;
       });
       const liftMouse=e=>{pts.delete(e.pointerId);if(!pts.size)this.look.dragging=false;};
       v.addEventListener('pointerup',liftMouse);
       v.addEventListener('pointercancel',liftMouse);
+      v.addEventListener('lostpointercapture',liftMouse);
       v.addEventListener('wheel',e=>{
         e.preventDefault();
         this.look.zoom=clamp(this.look.zoom*(1+Math.sign(e.deltaY)*0.1),0.55,2.8);
@@ -215,6 +234,10 @@ class Input{
   }
 
   setThrottle(v){this.throttle=clamp(v,0,1);}
+  setLookScale(scale){
+    if(scale&&Number.isFinite(scale[0])&&Number.isFinite(scale[1]))
+      this.lookScale=[scale[0],scale[1]];
+  }
   /** Padlock on/off. Turning it off locks the view back to the nose. */
   setPadlock(active){
     this.padlock.active=!!active;
