@@ -24,7 +24,7 @@ class World{
     this.R=R;const n=WORLD.n,c=WORLD.cell,half=WORLD.half;
     this.h=new Float32Array(n*n);
     for(let j=0;j<n;j++)for(let i=0;i<n;i++)this.h[j*n+i]=rawHeight(i*c-half,j*c-half);
-    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildClouds();
+    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildSites();this.buildClouds();
   }
   // Ground height exactly matching the drawn triangles
   height(x,z){
@@ -45,6 +45,10 @@ class World{
     // farm patchwork on the lowlands
     if(h<120&&slope<0.08){const k=Noise.hash(Math.floor(x/384),Math.floor(z/384));
       if(k>0.72)c=k>0.86?[0.55,0.49,0.26]:[0.32,0.44,0.16];}
+    // Operação Final: dry western scrubland gives the island distinct
+    // regions to navigate by (green east, ochre west, snow peaks).
+    const dry=smooth(-2500,-9000,x)*(1-smooth(500,1000,h));
+    if(dry>0)c=V.lerp(c,[0.58,0.47,0.28],dry*0.75);
     c=V.lerp(c,[0.38,0.33,0.27],smooth(380,800,h+n*300));
     c=V.lerp(c,[0.34,0.32,0.31],smooth(0.45,0.8,slope));
     c=V.lerp(c,[0.93,0.95,0.98],smooth(1150,1350,h+n*260-slope*250));
@@ -183,6 +187,91 @@ class World{
       placed++;
     }
     this.town=this.R.mesh(t);
+  }
+
+  /**
+   * Operação Final landmarks: a forward strip in the north-west, a
+   * harbour with cranes south of the town, a lighthouse on the south
+   * coast and two air-defence sites. Pure orientation/immersion geometry
+   * (one static mesh, a handful of colliders) — no new draw calls beyond
+   * the single sites mesh, and the defence sites are visual only.
+   */
+  buildSites(){
+    const b=new MeshBuilder();
+    const conc=[0.32,0.33,0.34],dark=[0.16,0.18,0.2],olive=[0.3,0.36,0.2],
+      sand=[0.62,0.55,0.4],white=[0.86,0.87,0.85],red=[0.72,0.2,0.16];
+    const boxCol=(name,cx,cy,cz,sx,sy,sz)=>this.colliders.push({
+      type:'box',name,min:[cx-sx/2,cy-sy/2,cz-sz/2],max:[cx+sx/2,cy+sy/2,cz+sz/2]});
+    const slabAt=(x,z,w,l,y,col)=>b.quad([x-w/2,y,z-l/2],[x+w/2,y,z-l/2],
+      [x+w/2,y,z+l/2],[x-w/2,y,z+l/2],col,[0,0],[0,1,0]);
+    // --- forward strip (north-west plateau): short dirt runway + shelters
+    const fx=-8200,fz=-6800,fy=Math.max(60,this.height(fx,fz));
+    slabAt(fx,fz,46,1500,fy+0.3,[0.45,0.4,0.32]);
+    for(let z=-700;z<=700;z+=100)slabAt(fx,fz+z,1.2,34,fy+0.45,white);
+    for(let i=0;i<3;i++){
+      const sx=fx+150,sz=fz-420+i*300,sy=this.height(sx,sz);
+      b.box([sx,sy+7,sz],[70,14,90],olive,[0.1,0]);
+      b.box([sx,sy+15,sz],[76,3,96],dark,[0,0]);
+      boxCol('abrigo do posto avançado',sx,sy+8,sz,76,18,96);
+    }
+    const ty=this.height(fx-140,fz+520);
+    b.cylinder([fx-140,ty,fz+520],[fx-140,ty+26,fz+520],3.4,2.6,8,white,[0.1,0]);
+    b.cylinder([fx-140,ty+26,fz+520],[fx-140,ty+31,fz+520],4.6,5.4,8,[0.12,0.3,0.36],[1.2,0]);
+    boxCol('torre do posto avançado',fx-140,ty+16,fz+520,11,34,11);
+    this.forwardStrip={x:fx,z:fz,y:fy};
+    // --- harbour south of the coastal town: quay, cranes, containers, ship
+    const hx=-5200,hz=5200;
+    slabAt(hx,hz,900,240,3.2,conc);
+    for(let i=0;i<3;i++){
+      const cx=hx-300+i*300;
+      for(const s of[-1,1])b.box([cx+s*26,26,hz-40],[5,52,5],[0.75,0.45,0.14],[0.3,0]);
+      b.box([cx,53,hz-40],[64,5,7],[0.75,0.45,0.14],[0.3,0]);
+      b.box([cx,53,hz+70],[7,5,220],[0.75,0.45,0.14],[0.3,0]);
+      b.cylinder([cx,51,hz+150],[cx,20,hz+150],0.35,0.35,5,dark,[0,0]);
+      b.box([cx,16,hz+150],[16,7,10],[0.55,0.3,0.18],[0,0]);
+      boxCol('guindaste do porto',cx,27,hz-40,60,56,10);
+    }
+    const boxCols=[[0.6,0.25,0.18],[0.18,0.4,0.55],[0.25,0.5,0.3],[0.7,0.55,0.2]];
+    for(let i=0;i<26;i++){
+      const cx=hx-420+(i%9)*95,cz=hz-95+Math.floor(i/9)*46;
+      b.box([cx,7+(i%2)*7,cz],[38,7,16],boxCols[i%4],[0.15,0]);
+    }
+    // moored cargo ship
+    b.box([hx+80,7,hz+330],[340,15,44],[0.2,0.24,0.3],[0.25,0]);
+    b.box([hx-60,20,hz+330],[44,22,38],white,[0.1,0]);
+    for(let i=0;i<6;i++)b.box([hx+10+i*46,17,hz+330],[40,8,36],boxCols[i%4],[0.15,0]);
+    boxCol('navio cargueiro',hx+80,12,hz+330,345,26,48);
+    // --- lighthouse on the south coast (emissive lamp reads at dusk/night)
+    const lx=2600,lz=9800,ly=Math.max(4,this.height(lx,lz));
+    for(let i=0;i<5;i++)
+      b.cylinder([lx,ly+i*11,lz],[lx,ly+(i+1)*11,lz],7-i*0.7,6.3-i*0.7,12,i%2?red:white,[0.15,0]);
+    b.cylinder([lx,ly+55,lz],[lx,ly+62,lz],4.6,4.6,10,[1,0.9,0.55],[0,1]);
+    b.cylinder([lx,ly+62,lz],[lx,ly+67,lz],5.6,1.2,10,dark,[0,0]);
+    boxCol('farol',lx,ly+34,lz,15,70,15);
+    this.lighthouse={x:lx,z:lz,y:ly+58};
+    // --- air-defence sites (visual): radar + launcher trucks on hills
+    this.defenceSites=[];
+    for(const [dx,dz] of [[5200,-4600],[-3600,7600]]){
+      const dy=this.height(dx,dz);
+      slabAt(dx,dz,190,190,dy+0.3,[0.4,0.38,0.3]);
+      b.cylinder([dx,dy,dz],[dx,dy+17,dz],1.6,1.6,8,dark,[0.2,0]);
+      b.box([dx,dy+20,dz],[30,9,2.2],olive,[0.2,0]);
+      for(let i=0;i<3;i++){
+        const tx=dx-58+i*58,tz=dz+62,tyy=this.height(tx,tz);
+        b.box([tx,tyy+3,tz],[17,5,7],olive,[0.1,0]);
+        b.box([tx-2,tyy+8,tz],[15,3.4,5.4],dark,[0.2,0],
+          Q.axis([0,0,1],0.62));
+      }
+      boxCol('sítio de defesa aérea',dx,dy+11,dz,36,24,10);
+      this.defenceSites.push({x:dx,z:dz,y:dy});
+    }
+    // --- mountain observatory / relay mast on the high ridge (east)
+    const mx=7600,mz=-1800,my=this.height(mx,mz);
+    b.cylinder([mx,my,mz],[mx,my+64,mz],2.6,0.7,8,[0.55,0.57,0.6],[0.3,0]);
+    b.box([mx,my+66,mz],[2.2,2.2,2.2],[1,0.15,0.1],[0,1]);
+    b.box([mx+26,my+5,mz+18],[34,10,26],sand,[0,0]);
+    boxCol('estação da montanha',mx,my+32,mz,7,68,7);
+    this.sites=this.R.mesh(b);
   }
   updatePapi(angleDeg){
     const reds=angleDeg>3.5?0:angleDeg>3.2?1:angleDeg>2.8?2:angleDeg>2.5?3:4;

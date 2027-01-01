@@ -91,7 +91,8 @@ class Hud{
     text(`ASSIST. ${{off:'DESL.',low:'BAIXA',high:'ALTA'}[al]||'BAIXA'}`,cx,secY,10,'center',C.dim,500);
 
     // ─── Combat overlay (Cycle 3-3): targets, radar, weapons ───
-    if(combat)this._drawCombat(g,f,view,combat,u,C,cx,cy,w,h,text,line);
+    if(combat&&(combat.mission||combat.aliveEnemies().length||combat.threat>0))
+      this._drawCombat(g,f,view,combat,u,C,cx,cy,w,h,text,line);
 
     // ─── Critical warnings (contextual, top-centre) ───
     this._drawWarnings(g,f,warnings,u,C,cx,view.cockpit?h*0.20:h*0.175,text);
@@ -172,8 +173,9 @@ class Hud{
       if(p){g.strokeStyle=C.info;g.beginPath();g.arc(p[0],p[1],16*u,0,Math.PI*2);g.stroke();
         text(`PONTO ${combat.waypointIdx+1} · ${(d/1000).toFixed(1)} km`,p[0],p[1]+26*u,10,'center',C.info,600);}
     }
-    // Radar scope (heading-up), top-right clear of the touch cluster.
-    const range=12000,rr=Math.min(62*u,h*0.11),rx=rr+16*u,ry=rr+96*u;
+    // Radar scope (heading-up), top-right: mission box owns top-left,
+    // touch cluster owns bottom-right, so nothing overlaps.
+    const range=12000,rr=Math.min(62*u,h*0.11),rx=w-rr-16*u,ry=rr+64*u;
     g.fillStyle='rgba(4,14,10,.55)';g.strokeStyle=C.dim;g.lineWidth=1.2*u;
     g.beginPath();g.arc(rx,ry,rr,0,Math.PI*2);g.fill();g.stroke();
     g.beginPath();g.arc(rx,ry,rr*0.55,0,Math.PI*2);g.stroke();
@@ -206,10 +208,61 @@ class Hud{
     g.fillStyle=heatCol;g.fillRect(cx-128*u,wy+8*u,72*u*combat.cannonHeat,4*u);
     const mslCol=combat.lockState==='locked'?'#ff5040':C.prim;
     text(`MÍSSEIS ${combat.missileAmmo}`,cx+92*u,wy,11,'center',mslCol,600);
+    // Missile resupply progress (45 s rule made visible, not changed).
+    if(combat.missileAmmo<4){
+      g.fillStyle='rgba(255,255,255,.14)';g.fillRect(cx+56*u,wy+8*u,72*u,4*u);
+      g.fillStyle=C.info;g.fillRect(cx+56*u,wy+8*u,72*u*clamp(combat.missileReload/45,0,1),4*u);
+    }
+    text(`SINALIZ. ${combat.flares}`,cx+170*u,wy,11,'center',
+      combat.flares>0?C.prim:C.warn,600);
+    // Selected-target data block: type, role, closure, integrity.
+    const ti=combat.targetInfo?combat.targetInfo(f):null;
+    if(ti){
+      const roleLabel=(typeof ENEMY_ROLES!=='undefined'&&ENEMY_ROLES[ti.role])
+        ?ENEMY_ROLES[ti.role].label:ti.role;
+      const tx=w-16*u,ty=ry+rr+34*u;
+      text(`${ti.enemy.type==='vanta'?'AV-31':'AV-16'} · ${roleLabel}`,tx,ty,11,'right',C.caut,700);
+      text(`${(ti.dist/1000).toFixed(1)} km · fechando ${Math.round(ti.closure*1.944)} kt`,tx,ty+15*u,10,'right',C.soft,600);
+      g.fillStyle='rgba(255,255,255,.14)';g.fillRect(tx-92*u,ty+24*u,92*u,5*u);
+      g.fillStyle=ti.integrity>0.6?C.prim:ti.integrity>0.4?C.caut:C.warn;
+      g.fillRect(tx-92*u,ty+24*u,92*u*clamp(ti.integrity,0,1),5*u);
+    }
+    // Own-ship damage silhouette (compact, bottom-left above the stick
+    // on desktop; on touch it sits clear of the cluster at bottom-right).
+    this._drawDamage(g,f,u,C,w,h,text);
     if(combat.mission)
       text(`PONTOS ${combat.score}`,cx,wy,11,'center',C.info,700);
-    if(combat.threat>=2)text('⚠ MÍSSIL VINDO',cx,h*0.30,16,'center','#ff5040',800);
+    if(combat.threat>=2){
+      text('⚠ MÍSSIL VINDO — SINALIZADOR (J)',cx,h*0.30,16,'center','#ff5040',800);
+      const m=combat.missiles.find(x=>x.active&&x.target==='player');
+      if(m){
+        const rel=Q.rot(Q.conj(f.q),V.sub(m.pos,f.pos));
+        const ang=Math.atan2(rel[0],-rel[2]);
+        const ex=cx+Math.sin(ang)*54*u,ey=h*0.30+34*u-Math.cos(ang)*22*u;
+        g.strokeStyle='#ff5040';g.lineWidth=2*u;g.beginPath();
+        g.arc(cx,h*0.30+34*u,26*u,0,Math.PI*2);g.stroke();
+        line(cx,h*0.30+34*u,ex,ey,2);
+      }
+    }
     else if(combat.threat>=1)text('AMEAÇA',cx,h*0.30,13,'center',C.caut,700);
+  }
+
+  _drawDamage(g,f,u,C,w,h,text){
+    const x0=w-118*u,y0=h-118*u,s=92*u;
+    const col=k=>f.health[k]>0.8?'rgba(47,125,85,.85)':f.health[k]>0.45?'rgba(216,161,29,.9)':'rgba(226,69,59,.95)';
+    const poly=(pts,c)=>{g.fillStyle=c;g.beginPath();
+      pts.forEach((p,i)=>i?g.lineTo(x0+p[0]*s,y0+p[1]*s):g.moveTo(x0+p[0]*s,y0+p[1]*s));
+      g.closePath();g.fill();};
+    poly([[.5,.05],[.56,.3],[.56,.78],[.44,.78],[.44,.3]],col('body'));
+    poly([[.44,.42],[.2,.58],[.2,.68],[.44,.64]],col('lwing'));
+    poly([[.56,.42],[.8,.58],[.8,.68],[.56,.64]],col('rwing'));
+    if(!(f.detached&&f.detached.tipL))poly([[.2,.58],[.04,.7],[.04,.76],[.2,.68]],col('tipL'));
+    if(!(f.detached&&f.detached.tipR))poly([[.8,.58],[.96,.7],[.96,.76],[.8,.68]],col('tipR'));
+    poly([[.44,.74],[.28,.9],[.72,.9],[.56,.74]],col('tail'));
+    const twin=f.isTwin&&f.isTwin();
+    g.fillStyle=col(twin?'engineL':'engine');g.fillRect(x0+.44*s,y0+.78*s,.055*s,.12*s);
+    g.fillStyle=col(twin?'engineR':'engine');g.fillRect(x0+.505*s,y0+.78*s,.055*s,.12*s);
+    if(f.fireLevel&&f.fireLevel()>0.05)text('FOGO',x0+.5*s,y0+.2*s,11,'center','#ff5040',800);
   }
 
   _drawCockpitLadder(g,f,view,e,u,C,cx,cy,h,w,text,line){
@@ -348,7 +401,7 @@ class Hud{
   }
 
   _drawWarnings(g,f,warnings,u,C,cx,wy,text){
-    const blink=(performance.now()/240|0)%2;
+    const blink=this.reduceFlash?1:(performance.now()/240|0)%2;
     let y=wy;
     const alert=(msg,col)=>{
       if(!blink)return;
@@ -361,7 +414,7 @@ class Hud{
     if(warnings.gear)alert('TREM!',C.caut);
     if(Math.min(f.health.lwing,f.health.rwing)<0.45)
       alert(f.health.lwing<f.health.rwing?'ASA ESQ':'ASA DIR',C.caut);
-    else if(f.health.tail<0.45)alert('CAUDA',C.caut);
+    if(f.health.tail<0.45)alert('CAUDA',C.caut);
 
     const twin=typeof f.isTwin==='function'&&f.isTwin();
     const eng=twin?Math.min(f.health.engineL,f.health.engineR):f.health.engine;

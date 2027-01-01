@@ -21,7 +21,14 @@ class Sound{
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
     try{
       const c=this.ctx=new AC();
-      this.out=c.createGain();this.out.gain.value=0;this.out.connect(c.destination);
+      this.out=c.createGain();this.out.gain.value=0;
+      // Master compressor: cannon+explosion+alert stacking stays clean
+      // instead of clipping on small phone speakers.
+      if(c.createDynamicsCompressor){
+        const comp=c.createDynamicsCompressor();
+        comp.threshold.value=-18;comp.ratio.value=6;comp.attack.value=0.004;comp.release.value=0.18;
+        this.out.connect(comp);comp.connect(c.destination);
+      }else this.out.connect(c.destination);
       const len=c.sampleRate*2,buf=c.createBuffer(1,len,c.sampleRate),data=buf.getChannelData(0);
       let last=0;for(let i=0;i<len;i++){const w=Math.random()*2-1;last=(last+0.04*w)/1.04;data[i]=w*0.35+last*2.4;}
       this.noiseBuf=buf;
@@ -149,6 +156,40 @@ class Sound{
     this.beep(2150,0.05,0.55,'square');}
   objective(){this.beep(880,0.12,0.6,'triangle');
     setTimeout(()=>this.beep(1318,0.18,0.6,'triangle'),130);}
+  /** Route a node through a stereo panner when available (bearing cue). */
+  _pan(node,pan){
+    if(this.ctx.createStereoPanner&&pan){
+      const p=this.ctx.createStereoPanner();p.pan.value=clamp(pan,-1,1);
+      node.connect(p);p.connect(this.out);return p;
+    }
+    node.connect(this.out);return node;
+  }
+  /** Flare pop + fizz. */
+  flare(){
+    if(!this.ctx)return;const c=this.ctx,t=c.currentTime;
+    const s=c.createBufferSource();s.buffer=this.noiseBuf;
+    const f=c.createBiquadFilter();f.type='highpass';f.frequency.value=1800;
+    const g=c.createGain();g.gain.setValueAtTime(Math.max(0.001,0.32*this.master),t);
+    g.gain.exponentialRampToValueAtTime(0.001,t+0.5);
+    s.connect(f);f.connect(g);g.connect(this.out);s.start(t);s.stop(t+0.55);
+  }
+  /** Radio squelch click before a controller call. */
+  radio(){
+    if(!this.ctx)return;
+    this.beep(1420,0.045,0.35,'square');
+    setTimeout(()=>this.beep(980,0.04,0.25,'square'),60);
+  }
+  /** Lock acquiring: pitch rises with progress (called throttled). */
+  lockProgress(p){
+    if(!this.ctx)return;const t=this.ctx.currentTime;
+    if(t-(this._lockAt||0)<0.16)return;this._lockAt=t;
+    this.beep(760+760*clamp(p,0,1),0.06,0.32,'sine');
+  }
+  /** UI click for menu buttons. */
+  ui(){this.beep(660,0.05,0.3,'triangle');}
+  /** Gear transit clunk / touchdown chirp. */
+  gearClunk(){this.thump(0.45);this.beep(190,0.12,0.4,'triangle');}
+  chirp(){if(!this.ctx)return;this.beep(1180,0.07,0.3,'sine');}
   // Critical warnings have their own gate: a low-priority caution must
   // never suppress pull-up/stall/fire/threat for seconds.
   warn(kind,now){

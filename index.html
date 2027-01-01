@@ -56,7 +56,7 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
   <div class="panel">
     <div class="menuHead">
       <h1 id="menuTitle">MODERN<em>AIR COMBAT</em></h1>
-      <span class="betaBadge">BETA FINAL</span>
+      <span class="betaBadge">OPERAÇÃO FINAL</span>
     </div>
     <p class="tag">REALISMO NA EXPERIÊNCIA · ARCADE NA JOGABILIDADE</p>
     <p class="secLabel" id="planeLabel">AERONAVE</p>
@@ -66,6 +66,8 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
     </div>
     <p id="planeInfo"></p>
     <div id="planeStats"></div>
+    <label class="opt">Pintura<select id="selPaint"></select></label>
+    <p id="pilotLine" class="tag"></p>
     <p class="secLabel" id="modeLabel">MODO</p>
     <div class="row" id="modeRow" role="group" aria-labelledby="modeLabel">
       <button id="btnModeFree" aria-pressed="true">VOO LIVRE</button>
@@ -73,7 +75,8 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
     </div>
     <div id="freeBox">
       <button class="go" id="btnPlay">DECOLAR · PISTA</button>
-      <div class="row"><button id="btnAir">Começar no ar</button><button id="btnSettings">Ajustes</button><button id="btnControls">Controles</button></div>
+      <div class="row"><button id="btnAir">Começar no ar</button><button id="btnTutorial">Treino guiado</button></div>
+      <div class="row"><button id="btnPilot">Registro do piloto</button><button id="btnSettings">Ajustes</button><button id="btnControls">Controles</button></div>
     </div>
     <div id="missionBox" hidden>
       <div class="planes" id="missionList"></div>
@@ -81,8 +84,8 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
         <option value="easy">Fácil</option><option value="normal" selected>Normal</option><option value="hard">Difícil</option>
       </select></label>
       <p id="missionInfo"></p>
-      <button class="go" id="btnMission">INICIAR MISSÃO</button>
-      <div class="row"><button id="btnSettings2">Ajustes</button><button id="btnControls2">Controles</button></div>
+      <button class="go" id="btnMission">BRIEFING DA MISSÃO</button>
+      <div class="row"><button id="btnPilot2">Registro do piloto</button><button id="btnSettings2">Ajustes</button><button id="btnControls2">Controles</button></div>
     </div>
   </div>
 </section>
@@ -93,12 +96,29 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
 .opt input[type=range]{width:150px;accent-color:var(--accent);touch-action:pan-x}
 .opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
 </style>
+<section id="briefing" class="screen" hidden aria-labelledby="briefingTitle">
+  <div class="panel wide">
+    <h2 id="briefingTitle">BRIEFING</h2>
+    <div id="briefingBody" style="font-size:14px;line-height:1.65"></div>
+    <button id="btnBriefGo" class="go">DECOLAR PARA A MISSÃO</button>
+    <div class="row"><button class="back">Voltar ao menu</button></div>
+  </div>
+</section>
+
+<section id="pilot" class="screen" hidden aria-labelledby="pilotTitle">
+  <div class="panel wide">
+    <h2 id="pilotTitle">REGISTRO DO PILOTO</h2>
+    <div id="pilotBody" style="font-size:13.5px;line-height:1.65"></div>
+    <button class="back go">VOLTAR</button>
+  </div>
+</section>
+
 <section id="settings" class="screen" hidden aria-labelledby="settingsTitle">
   <div class="panel wide">
     <h2 id="settingsTitle">AJUSTES</h2>
     <div class="optGrid">
     <label class="opt">Qualidade gráfica<select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
-    <label class="opt">Céu<select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option></select></label>
+    <label class="opt">Céu<select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option><option value="night">Noite</option></select></label>
     <label class="opt">Turbulência<select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
     <label class="opt">Assistência de voo<select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
     <label class="opt">Sensibilidade do manche<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
@@ -108,6 +128,10 @@ h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1e
     <label class="opt">Volume geral<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
     <label class="opt">Motor e vento<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
     <label class="opt">Alertas<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
+    <label class="opt">Zona morta do manche<input type="range" min="0" max="0.2" step="0.01" data-set="deadzone"></label>
+    <label class="opt">Vibração<select data-set="vibration"><option value="off">Desligada</option><option value="light">Leve</option><option value="strong">Forte</option></select></label>
+    <label class="opt">Tremida de câmera<input type="range" min="0" max="1.5" step="0.1" data-set="shake"></label>
+    <label class="opt">Reduzir piscadas de alerta<input type="checkbox" data-set="reduceFlash"></label>
     </div>
     <button class="back go">PRONTO</button>
   </div>
@@ -132,8 +156,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;bord
       <tr><td>F (segurar)</td><td>Canhão</td></tr>
       <tr><td>T</td><td>Lançar míssil (precisa travar o alvo)</td></tr>
       <tr><td>Tab / Y</td><td>Trocar alvo</td></tr>
+      <tr><td>J</td><td>Sinalizadores (desviar míssil inimigo)</td></tr>
+      <tr><td>Esc · H</td><td>Pausar · ajuda (controles)</td></tr>
+      <tr><td>Controle (gamepad)</td><td>Manche esquerdo voa · direito olha · RT canhão · LT turbo · A míssil · B alvo · X sinalizador · Y câmera</td></tr>
       <tr><td>Shift no máximo</td><td>Pós-combustor (TURBO)</td></tr>
-      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar</td></tr>
+      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar · SINALIZ. desviar míssil</td></tr>
     </table>
     <p class="how"><b>Decolar:</b> acelerador a 100% (ou TURBO), puxe suave a ~150 kt e recolha o trem ao subir.<br><b>Pousar:</b> trem baixado abaixo de 300 kt, voe a 150–170 kt, mire duas vermelhas / duas brancas do PAPI, toque suave, motor no mínimo + freio.<br><b>Assistência:</b> Desligada = física pura · Baixa = estabilização leve · Alta = recuperação fácil.<br>Parar na pista ou no pátio com o motor no mínimo repara os danos. KT = nós, FT = pés, NM = milhas náuticas, PC = pós-combustor.</p>
     <button class="back go">VOLTAR</button>
@@ -257,11 +284,11 @@ body.touch-controls #topDesktopOps{display:none}
   border:2px solid rgba(255,200,180,.7);color:#fff;box-shadow:0 4px 16px rgba(180,20,10,.45);
 }
 #btnFire.pressed{transform:scale(.93);filter:brightness(1.25);box-shadow:0 2px 10px rgba(180,20,10,.55)}
-#btnSecondary,#btnTarget{
+#btnSecondary,#btnTarget,#btnFlare{
   width:52px;height:52px;border-radius:50%;font:700 10px system-ui,sans-serif;
   background:rgba(20,40,60,.78);border:1.5px solid rgba(140,180,210,.48);color:#cfe6ff;
 }
-#btnSecondary.pressed,#btnTarget.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
+#btnSecondary.pressed,#btnTarget.pressed,#btnFlare.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
 #utilRow{display:flex;gap:8px}
 #utilRow button,#btnBrake{
   min-width:52px;min-height:44px;padding:0 8px;border-radius:10px;font:700 10px system-ui,sans-serif;
@@ -294,6 +321,7 @@ body.touch-controls #topDesktopOps{display:none}
     </div>
     <button id="btnTarget" type="button" aria-label="Trocar alvo">ALVO</button>
     <button id="btnSecondary" type="button" aria-label="Lançar míssil">MÍSSIL</button>
+    <button id="btnFlare" type="button" aria-label="Sinalizadores">SINALIZ.</button>
     <button id="btnFire" type="button" aria-label="Canhão (segurar)">FOGO</button>
     <button id="btnBrake" type="button" aria-label="Freio das rodas (segurar)">RODA</button>
   </div>
@@ -389,6 +417,7 @@ button:active{transform:scale(.98)}
 <script src="js/hud.js"></script>
 <script src="js/input.js"></script>
 <script src="js/combat.js"></script>
+<script src="js/progress.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

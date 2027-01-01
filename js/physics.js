@@ -300,7 +300,7 @@ class Flight{
     // ---- engines (single or independent L/R) ----
     const rho=PHYS.rho0*Math.exp(-Math.max(0,this.pos[1])/PHYS.scaleHeight);
     const sigma=rho/PHYS.rho0;
-    const dens=Math.pow(sigma,0.7);
+    const dens=Math.pow(sigma,d.altFade==null?0.7:d.altFade); // per-airframe altitude thrust retention
     // Spool one engine and return available thrust (N) along body -z
     const spoolEngine=(spoolKey,healthKey)=>{
       const health=h[healthKey];
@@ -314,7 +314,7 @@ class Flight{
       const target=Math.max(0.05,this.throttle)*(health<=0.05?0:1);
       const cur=this[spoolKey];
       // A damaged engine spools slower both ways.
-      const tau=(target>cur?0.72:0.5)*(1+1.3*(1-health)); // snappier spool, damage still slows it
+      const tau=(target>cur?0.72:0.5)*(d.spoolMul||1)*(1+1.3*(1-health)); // per-airframe spool, damage still slows it
       this[spoolKey]=cur+(target-cur)*(1-Math.exp(-dt/tau));
       const sp=this[spoolKey];
       const dry=Math.min(sp,0.85)/0.85*d.thrustDry;
@@ -415,7 +415,7 @@ class Flight{
     }
     qCmd=clamp(qCmd,-d.pitchRate*0.85,d.pitchRate);
     if(this.opts.assist)qCmd=clamp(qCmd,(-14*DEG-a)*4.5,(d.alphaLimit-a)*4.5);
-    qCmd*=eff;
+    qCmd*=eff*(speed<130?(d.lowSpeed||1):1); // low-speed alpha authority differs per airframe
     let pCmd=this.ctrl.roll*d.rollRate*eff*(0.4+0.6*wing)*(1-0.6*s);
     pCmd+=wingAsym*-0.9*eff; // a damaged wing drops (tip share included)
     let rCmd=this.ctrl.yaw*d.yawRate*eff*(0.22+0.78*h.tail);

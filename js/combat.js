@@ -30,15 +30,51 @@ const COMBAT_DIFF={
     fireRange:2600,damage:1.05,evade:0.9,aggression:1.15,missiles:true,scoreMul:2.2,aliveCap:6}
 };
 
+// Operação Final — enemy roles. Behaviour only: difficulty still sets
+// reaction/aim/damage, roles set *how* each pilot fights (geometry,
+// energy, discipline), so a wave reads as a flight, not clones.
+const ENEMY_ROLES={
+  cacador:     {label:'Caçador',      bank:1.12,speed:1.04,burst:1.0, evade:1.1, retreatAt:0.52,desc:'Persegue sem largar; entra na curva com você.'},
+  interceptador:{label:'Interceptador',bank:0.92,speed:1.16,burst:0.85,evade:0.9, retreatAt:0.55,desc:'Vem rápido e de frente; passa atirando e volta.'},
+  ala:         {label:'Ala',          bank:1.0, speed:1.0, burst:0.9, evade:1.0, retreatAt:0.58,desc:'Voa deslocado do líder e cobre a retaguarda dele.'},
+  pesado:      {label:'Pesado',       bank:0.78,speed:0.9, burst:1.35,evade:0.65,retreatAt:0.42,desc:'Bimotor lento e teimoso; rajadas longas, recua tarde.'},
+  as:          {label:'Ás',           bank:1.22,speed:1.1, burst:1.15,evade:1.35,retreatAt:0.34,desc:'Piloto veterano: energia, tesoura e mísseis.'}
+};
+
+// Operação Final campaign: six connected operations. Each mission has a
+// briefing, secondary objectives (grade/reward, never a hard fail), a
+// par time for grading and the role mix of every wave.
 const MISSIONS=[
   {id:'intercept',name:'1 · INTERCEPTAÇÃO',type:'destroy',kills:2,waves:1,perWave:2,
-   time:0,desc:'Dois caças hostis se aproximam da ilha. Decole em voo, trave o alvo, derrube os dois e volte inteiro.'},
+   time:0,par:240,roles:[['interceptador','cacador']],
+   briefing:'Dois caças hostis cruzaram a costa ao amanhecer. Você já está no ar: trave o alvo, derrube os dois e volte inteiro.',
+   secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'rapido',label:'Terminar em até 4 min'}],
+   desc:'Dois caças hostis se aproximam da ilha. Decole em voo, trave o alvo, derrube os dois e volte inteiro.'},
   {id:'defense',name:'2 · DEFESA DA BASE',type:'destroy',kills:4,waves:2,perWave:3,
-   time:360,desc:'Duas ondas atacam a base aérea. Derrube 4 hostis antes que o tempo acabe.'},
+   time:360,par:330,roles:[['cacador','ala'],['interceptador','cacador','ala']],
+   briefing:'A base aérea está sob ataque em duas ondas. Segure o céu sobre a pista: 4 hostis neutralizados antes do tempo acabar.',
+   secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 25%'}],
+   desc:'Duas ondas atacam a base aérea. Derrube 4 hostis antes que o tempo acabe.'},
   {id:'patrol',name:'3 · PATRULHA ARMADA',type:'patrol',kills:2,waves:1,perWave:2,
-   time:420,waypoints:3,desc:'Passe pelos 3 pontos de patrulha sobre a ilha e derrube os 2 interceptadores que vão aparecer.'},
+   time:420,par:390,waypoints:3,roles:[['cacador','ala']],
+   briefing:'Patrulhe os três pontos sobre a ilha e derrube os interceptadores que vão tentar te expulsar da rota.',
+   secondary:[{id:'rapido',label:'Terminar em até 6 min 30 s'},{id:'canhao',label:'Sem lançar mísseis'}],
+   desc:'Passe pelos 3 pontos de patrulha sobre a ilha e derrube os 2 interceptadores que vão aparecer.'},
   {id:'waves',name:'4 · CÉU HOSTIL',type:'destroy',kills:6,waves:3,perWave:3,
-   time:0,desc:'Três ondas seguidas, cada vez mais agressivas. Sobreviva e limpe o céu.'}
+   time:0,par:540,roles:[['interceptador','cacador'],['cacador','ala','pesado'],['cacador','interceptador','ala']],
+   briefing:'Três ondas seguidas, cada vez mais agressivas, incluindo um bimotor pesado. Sobreviva e limpe o céu.',
+   secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 25%'}],
+   desc:'Três ondas seguidas, cada vez mais agressivas. Sobreviva e limpe o céu.'},
+  {id:'amanhecer',name:'5 · ATAQUE AO AMANHECER',type:'destroy',kills:5,waves:2,perWave:3,
+   time:420,par:360,roles:[['pesado','ala','cacador'],['interceptador','cacador','ala']],
+   briefing:'Ao primeiro sinal de luz, uma força de ataque vem pelo mar em direção ao porto. Intercepte sobre a água: 5 hostis, relógio correndo.',
+   secondary:[{id:'canhao',label:'Sem lançar mísseis'},{id:'rapido',label:'Terminar em até 6 min'}],
+   desc:'Força de ataque sobre o mar ao amanhecer. Neutralize 5 hostis em 7 minutos.'},
+  {id:'ultima',name:'6 · ÚLTIMA LINHA',type:'destroy',kills:7,waves:3,perWave:3,
+   time:0,par:600,ace:true,roles:[['cacador','ala'],['pesado','interceptador','cacador'],['as','ala','cacador']],
+   briefing:'A última onda traz o ás deles. Três ondas, sete hostis, nenhum recuo: feche a operação.',
+   secondary:[{id:'limpo',label:'Sem dano grave (integridade ≥ 85%)'},{id:'precisao',label:'Precisão de canhão ≥ 30%'}],
+   desc:'Três ondas e o ás inimigo na última. Neutralize 7 hostis e complete a campanha.'}
 ];
 
 // Weighted integrity: losing the fuselage/engines matters more than a tip.
@@ -116,6 +152,10 @@ class CombatSystem{
   resetWeapons(){
     this.cannonAmmo=650;this.cannonHeat=0;this.overheated=false;this.cannonTimer=0;
     this.missileAmmo=4;this.missileTimer=0;this.missileReload=0;this.muzzle=0;
+    // Countermeasures (Operação Final): finite flares, short cooldown so
+    // they reward timing instead of replacing evasion. Count comes from
+    // the airframe (Kestrel 18 / Vanta 30), set by the shell.
+    this.flares=this.flareMax||24;this.flareCd=0;this.flaresUsed=0;this.flaresEffective=0;
   }
   emit(type,data){this.events.push({type,data});}
   diff(){return COMBAT_DIFF[this.difficulty]||COMBAT_DIFF.normal;}
@@ -140,6 +180,7 @@ class CombatSystem{
     this.wave=0;this.spawnTimer=1.0;this.missionTime=0;this.endReason='';
     this.waypoints=[];this.waypointIdx=0;
     this.threat=0;this.acc=0;this.collisionCd=0;this.reinforceTimer=0;this.poolWarnAt=-99;
+    this.streak=0;this.bestStreak=0;this.minIntegrity=1;this.radioFlags={};
   }
   startFree(){
     this.mission=null;this.state='idle';
@@ -164,7 +205,7 @@ class CombatSystem{
     // keep a previous run's enemy (or its threat) alive.
     for(const p of this.projectiles){p.active=false;p.owner=null;p.life=0;p.dmg=0;}
     for(const m of this.missiles){m.active=false;m.owner=null;m.target=null;
-      m.life=0;m.lost=0;m.trail=0;}
+      m.life=0;m.lost=0;m.trail=0;m.decoyed=false;}
   }
   clearLock(){this.lockTarget=null;this.selected=null;this.lockProgress=0;
     this.lockState='none';this.lockRange=0;this.lockAngle=0;}
@@ -196,22 +237,33 @@ class CombatSystem{
     if(count<=0){this.wave--;return 0;} // cap full: do not consume the wave
     const fwd=Q.rot(player.q,[0,0,-1]);
     const side=Q.rot(player.q,[1,0,0]);
+    const roleMix=(this.mission.roles&&this.mission.roles[this.wave-1])||[];
     let spawned=0;
     for(let i=0;i<count;i++){
-      const type=(this.wave+i)%2?'vanta':'kestrel';
-      const dist=3300+i*520; // merge in seconds, not half a minute
-      const off=(i-(count-1)/2)*760;
+      const role=roleMix[i]||['cacador','interceptador','ala','pesado'][(this.wave+i)%4];
+      const type=role==='pesado'||role==='as'?'vanta':(this.wave+i)%2?'vanta':'kestrel';
+      // Role geometry: interceptors merge head-on and fast, wingmen sit
+      // offset and higher, heavies come lower and slower, the ace dives
+      // in with an altitude advantage.
+      const dist=role==='interceptador'?3800+i*420:3300+i*520;
+      const off=(i-(count-1)/2)*760+(role==='ala'?620:0);
       const pos=V.add(player.pos,V.add(V.mul(fwd,dist),V.mul(side,off)));
-      pos[1]=clamp(player.pos[1]+(i%2?260:-140),650,4200);
+      const altOff=role==='as'?620:role==='ala'?420:role==='pesado'?-320:(i%2?260:-140);
+      pos[1]=clamp(player.pos[1]+altOff,650,4600);
       pos[1]=Math.max(pos[1],this.world.height(pos[0],pos[2])+520);
       const heading=Math.atan2(player.pos[0]-pos[0],-(player.pos[2]-pos[2]));
-      if(this.spawnEnemy(type,pos,heading,228))spawned++;
+      const speed=role==='interceptador'?262:role==='pesado'?196:role==='as'?248:228;
+      if(this.spawnEnemy(type,pos,heading,speed,role))spawned++;
     }
     if(!spawned){this.wave--;return 0;}
     this.emit('wave',{wave:this.wave,count:spawned});
+    if(this.mission.ace&&this.wave===this.mission.waves)
+      this.emit('radio',{text:'Controle: o ás deles entrou no setor. Cuidado redobrado.'});
+    else if(this.wave>1)
+      this.emit('radio',{text:'Controle: nova onda no radar, rumo à sua posição.'});
     return spawned;
   }
-  spawnEnemy(type,pos,heading,speed){
+  spawnEnemy(type,pos,heading,speed,role){
     if(this.enemies.filter(e=>e.state!=='gone').length>=MAX_ENEMIES)return null;
     const def=AIRCRAFT[type]||AIRCRAFT.kestrel;
     const flight=new Flight(def,this.world,
@@ -223,7 +275,7 @@ class CombatSystem{
     flight.throttle=0.78;flight.spool=flight.spoolL=flight.spoolR=0.78;
     flight.gearDown=false;flight.gear=0;flight.onGround=false;flight.airTime=10;
     flight.prev={pos:flight.pos.slice(),q:flight.q.slice()};
-    const e={id:this._id++,type,def,flight,state:'intercept',stateTime:0,
+    const e={id:this._id++,type,def,flight,role:ENEMY_ROLES[role]?role:'cacador',state:'intercept',stateTime:0,
       decideTimer:Math.random()*0.1,burst:0,pause:1+Math.random(),missileCd:9+Math.random()*6,
       evadeDir:1,evadeTimer:0,evadeCd:0,threatTimer:0,integrity:1,dead:false,scored:false,removeTimer:0,
       assist:new FlightAssist(),seed:Math.random()*100,lastHitBy:null,lastHitAt:-99,hitFlash:0,radii:radiiOf(def)};
@@ -304,14 +356,14 @@ class CombatSystem{
     const m=this.missiles.find(x=>!x.active);
     if(!m||!target)return false;
     const side=this.missilesFired%2?1:-1;
-    m.active=true;m.owner=owner;m.target=target;m.lost=0;m.life=20;m.trail=0;
+    m.active=true;m.owner=owner;m.target=target;m.lost=0;m.life=20;m.trail=0;m.decoyed=false;
     m.pos=V.add(flight.pos,Q.rot(flight.q,[side*2.4,-0.7,0.5]));
     m.vel=V.add(flight.vel,Q.rot(flight.q,[side*6,-4,-55]));
     this.emit('missileLaunch',{owner,missile:m});
     return true;
   }
   playerWeapons(dt,player,controls){
-    this.cannonTimer-=dt;this.missileTimer-=dt;this.muzzle=Math.max(0,this.muzzle-dt*14);
+    this.cannonTimer-=dt;this.missileTimer-=dt;this.flareCd=Math.max(0,this.flareCd-dt);this.muzzle=Math.max(0,this.muzzle-dt*14);
     // Heat: sustained fire overheats, forcing short bursts (arcade pacing).
     this.cannonHeat=clamp(this.cannonHeat-dt*(this.overheated?0.3:0.38),0,1);
     if(this.overheated&&this.cannonHeat<0.35)this.overheated=false;
@@ -346,6 +398,7 @@ class CombatSystem{
           this.lockState!=='locked'?'lock':'cooldown'});
       }
     }
+    if(controls.flarePressed&&!player.crashed&&!player.onGround)this.deployFlare(player);
     // Slow arcade resupply so a long mission never soft-locks.
     if(!this.mission||this.state==='active'){
       if(this.missileAmmo<4)this.missileReload+=dt;
@@ -353,6 +406,30 @@ class CombatSystem{
         if(this.missileAmmo<4){this.missileAmmo++;this.emit('resupply',{what:'missile'});}}
       if(this.cannonAmmo<120)this.cannonAmmo=Math.min(650,this.cannonAmmo+dt*9);
     }
+  }
+
+  /**
+   * Countermeasure flare (Operação Final). One press = one flare from a
+   * finite stock with a 0.55 s cooldown. It decoys the closest inbound
+   * enemy missile inside 4.2 km: the seeker transfers to the flare and
+   * the missile flies itself out (counted as an effective flare when it
+   * expires decoyed). Timing matters — too early and the missile is out
+   * of range; the stock runs out if spammed.
+   */
+  deployFlare(player){
+    if(this.flareCd>0)return false;
+    if(this.flares<=0){this.emit('flareDenied',{});this.flareCd=0.55;return false;}
+    this.flares--;this.flaresUsed++;this.flareCd=0.55;
+    let best=null,bestDist=4200;
+    for(const m of this.missiles){
+      if(!m.active||m.target!=='player'||m.decoyed)continue;
+      const d=V.len(V.sub(m.pos,player.pos));
+      if(d<bestDist){bestDist=d;best=m;}
+    }
+    if(best){best.decoyed=true;best.lost=Math.max(best.lost,0.5);
+      best.life=Math.min(best.life,2.2);}
+    this.emit('flare',{pos:player.pos.slice(),decoyed:!!best,left:this.flares});
+    return true;
   }
 
   // ---------- enemy AI ----------
@@ -365,10 +442,17 @@ class CombatSystem{
     const playerAiming=V.dot(playerFwd,toEnemy)>0.985&&dist<2600;
     const missileInbound=this.missiles.some(m=>m.active&&m.owner==='player'&&m.target===e);
     if(e.dead){e.state='dead';return;}
-    if(e.integrity<0.52||f.health.engine<=0.12||f.health.body<0.3){e.state='retreat';}
+    const role=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
+    if(e.integrity<role.retreatAt||f.health.engine<=0.12||f.health.body<0.3){e.state='retreat';}
     else if(this.shouldEvade(e,missileInbound||playerAiming||e.hitFlash>0,diff,dt)){
-      if(e.state!=='evade'){e.evadeDir=Math.random()<0.5?-1:1;
-        e.evadeTimer=1.25+Math.random()*1.1;e.evadeCd=3.2;}
+      if(e.state!=='evade'){
+        // Break toward the threat geometry, not at random: turn into the
+        // player's side so the break crosses his nose (harder to track).
+        const local=Q.rot(Q.conj(f.q),rel);
+        e.evadeDir=local[0]>=0?1:-1;
+        e.evadeKind=missileInbound?'notch':'break';
+        e.evadeTimer=(e.evadeKind==='notch'?1.7:1.25)+Math.random()*0.9;
+        e.evadeCd=3.2/(role.evade||1);}
       e.state='evade';
     }else if(e.state==='evade'&&e.evadeTimer>0){/* keep evading */}
     else if(dist>diff.fireRange*1.7)e.state='intercept';
@@ -382,8 +466,9 @@ class CombatSystem{
     if(threatened)e.threatTimer=(e.threatTimer||0)+dt;
     else e.threatTimer=Math.max(0,(e.threatTimer||0)-dt*1.5);
     if(e.state==='evade')return e.evadeTimer>0;
-    return e.threatTimer>diff.reaction&&e.evadeCd<=0
-      &&Math.random()<diff.evade+0.3;
+    const role=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
+    return e.threatTimer>diff.reaction/(role.evade||1)&&e.evadeCd<=0
+      &&Math.random()<Math.min(1,(diff.evade+0.3)*(role.evade||1));
   }
   aiControl(e,player,dt){
     const f=e.flight,diff=this.diff();
@@ -402,8 +487,18 @@ class CombatSystem{
       input.throttle=1;
     }else if(e.state==='evade'){
       e.evadeTimer-=dt;
-      const side=Q.rot(f.q,[e.evadeDir,0,0]);
-      aim=V.add(f.pos,V.add(V.mul(side,2600),[0,(e.seed%2?650:-420),0]));
+      if(e.evadeKind==='notch'){
+        // Missile defence: put the missile on the beam (perpendicular)
+        // and dive — the seeker has to turn hardest exactly there.
+        const side=Q.rot(f.q,[e.evadeDir,0,0]);
+        aim=V.add(f.pos,V.add(V.mul(side,3000),[0,-650,0]));
+      }else{
+        // Gun defence: hard break across the player's nose, alternating
+        // direction (scissors) so a tracking solution never settles.
+        const flip=Math.sin(this.time*2.6+e.seed)>0?1:-1;
+        const side=Q.rot(f.q,[e.evadeDir*flip,0,0]);
+        aim=V.add(f.pos,V.add(V.mul(side,2400),[0,(e.seed%2?520:-380),0]));
+      }
       input.throttle=1;input.boost=true;
     }else{
       // Pursuit with lead; offset the aim point so enemies weave and do not
@@ -415,10 +510,39 @@ class CombatSystem{
       if(dist<520){ // overshoot break: climb away and come back around
         aim=V.add(f.pos,V.add(Q.rot(f.q,[e.evadeDir*1800,700,0]),[0,0,0]));
       }
-      const desiredSpeed=dist>2600?338:dist>900?275:222;
+      const role=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
+      // Energy management: slow = climb to regain, fast+close = convert.
+      const energyLow=f.tas<185&&f.pos[1]<player.pos[1]+150;
+      let desiredSpeed=(dist>2600?338:dist>900?275:222)*(role.speed||1);
+      if(energyLow)desiredSpeed=Math.max(desiredSpeed,300);
       input.throttle=clamp(0.62+(desiredSpeed-f.tas)/110,0.2,1);
       if(f.tas>desiredSpeed+38)input.airbrake=true;
-      if(dist>900)input.boost=true;
+      if(dist>900||energyLow)input.boost=true;
+      if(energyLow&&dist>700)aim[1]=Math.max(aim[1],f.pos[1]+520);
+      // Wingman station-keeping: offset from the nearest ally so the
+      // flight attacks from two bearings instead of stacking on one rail.
+      if(e.role==='ala'){
+        let leader=null,ld=1e9;
+        for(const o of this.enemies){
+          if(o===e||o.dead||o.state==='gone')continue;
+          const d=V.len(V.sub(o.flight.pos,f.pos));
+          if(d<ld){ld=d;leader=o;}
+        }
+        if(leader&&ld<2600){
+          const sideL=Q.rot(leader.flight.q,[1,0,0]);
+          aim=V.add(aim,V.mul(sideL,(e.id%2?1:-1)*420));
+          aim[1]+=260;
+        }
+      }
+      // Separation: never fly through a wingman (also stops the whole
+      // wave merging into a single target blob).
+      for(const o of this.enemies){
+        if(o===e||o.dead||o.state==='gone')continue;
+        const dx=f.pos[0]-o.flight.pos[0],dy=f.pos[1]-o.flight.pos[1],dz=f.pos[2]-o.flight.pos[2];
+        const d2=dx*dx+dy*dy+dz*dz;
+        if(d2>1&&d2<67600){const dl=Math.sqrt(d2),k=900/dl;
+          aim[0]+=dx*k;aim[1]+=dy*k;aim[2]+=dz*k;}
+      }
     }
     // Terrain floor: never dive into the island.
     const ground=Math.max(0,this.world.height(f.pos[0],f.pos[2]));
@@ -431,7 +555,8 @@ class CombatSystem{
     const yawErr=Math.atan2(local[0],-local[2]);
     const pitchErr=Math.atan2(local[1],Math.hypot(local[0],local[2]));
     const eul=Q.toEuler(f.q);
-    const maxBank=(1.05+0.45*speedCap)*(e.integrity<0.6?0.72:1);
+    const roleB=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
+    const maxBank=(1.05+0.45*speedCap)*(roleB.bank||1)*(e.integrity<0.6?0.72:1);
     const desiredBank=clamp(yawErr*1.65,-maxBank,maxBank);
     input.roll=clamp((desiredBank-eul.phi)*3.4,-1,1);
     // Pull through the bank to actually turn; climb/dive toward the aim.
@@ -473,10 +598,13 @@ class CombatSystem{
         if(this.fireCannon(e,f,aimDir,diff.spread,diff.damage))
           this.emit('shot',{owner:e});
       }
-      if(e.burst>diff.burst){e.burst=0;e.pause=diff.pause*(0.8+Math.random()*0.5);}
+      const roleW=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
+      if(e.burst>diff.burst*(roleW.burst||1)){e.burst=0;e.pause=diff.pause*(0.8+Math.random()*0.5);}
     }else{e.burst=0;e.fireTimer=0;}
     // Hard difficulty: occasional guided missile from behind the player.
-    if(diff.missiles&&e.missileCd<=0&&dist>900&&dist<5200&&ang<0.3&&e.integrity>0.6){
+    // The campaign ace (mission 6) carries missiles on any difficulty —
+    // that is the mission's stated threat; cooldown/geometry unchanged.
+    if((diff.missiles||e.role==='as')&&e.missileCd<=0&&dist>900&&dist<5200&&ang<0.3&&e.integrity>0.6){
       const behind=V.dot(Q.rot(player.q,[0,0,-1]),V.mul(rel,1/dist))>0.25;
       if(behind&&this.launchMissile(e,f,'player'))e.missileCd=16+Math.random()*8;
     }
@@ -509,7 +637,12 @@ class CombatSystem{
     let gained=0;
     const credited=owner==='player'&&this.time-(e.lastHitAt==null?-99:e.lastHitAt)<25;
     if(this.mission&&this.state==='active'){
-      if(credited){this.kills++;gained=Math.round(1000*this.diff().scoreMul);}
+      if(credited){this.kills++;gained=Math.round(1000*this.diff().scoreMul);
+        this.streak++;this.bestStreak=Math.max(this.bestStreak,this.streak);
+        if(this.streak>=2)gained+=150*(this.streak-1); // sequência de abates
+        if(this.kills===Math.ceil(this.mission.kills/2)&&this.mission.kills>2&&!this.radioFlags.half){
+          this.radioFlags.half=true;
+          this.emit('radio',{text:'Controle: metade dos hostis fora. Continue assim.'});}}
       else this.neutralized++;   // driven off / crashed: objective progresses
       this.score+=gained;
     }
@@ -567,7 +700,7 @@ class CombatSystem{
         if(hit){
           p.active=false;
           const zone=zoneAtLocal(hit.local,player.def.twin);
-          player.damage(zone,0.045*p.dmg,'Fogo inimigo');
+          player.damage(zone,0.045*p.dmg,'Fogo inimigo');this.streak=0;
           this.emit('playerHit',{zone,pos:p.pos.slice()});
         }
       }
@@ -583,6 +716,8 @@ class CombatSystem{
         (!m.target||m.target.dead||m.target.state==='gone');
       if(m.life<=0||targetDead){
         m.active=false;
+        if(m.decoyed&&m.target==='player'){this.flaresEffective++;
+          this.emit('flareEffective',{});}
         this.emit('missileEnd',{missile:m,hit:false});
         continue;
       }
@@ -595,7 +730,7 @@ class CombatSystem{
       if(m.lost>0.45)m.life=Math.min(m.life,2.5);
       const aim=leadPoint(m.pos,m.vel,targetFlight.pos,targetFlight.vel,Math.max(speed,320));
       const desired=V.mul(V.norm(V.sub(aim,m.pos)),Math.min(680,speed+340*dt));
-      const turn=m.lost>0.45?0:2.6;                 // rad/s-ish steering gain
+      const turn=(m.lost>0.45||m.decoyed)?0:2.6;      // rad/s-ish steering gain
       const dv=V.sub(desired,m.vel);
       const maxDv=turn*Math.max(speed,200)*dt;
       const dvLen=V.len(dv);
@@ -622,7 +757,7 @@ class CombatSystem{
           const local=Q.rot(Q.conj(player.q),V.sub(m.pos,player.pos));
           const zone=zoneAtLocal(local,player.def.twin);
           player.damage(zone,0.20*this.diff().damage,'Míssil inimigo');
-          player.damage('body',0.08*this.diff().damage,'Míssil inimigo');
+          player.damage('body',0.08*this.diff().damage,'Míssil inimigo');this.streak=0;
           this.emit('playerHit',{zone,pos:m.pos.slice(),missile:true});
         }
       }
@@ -632,6 +767,8 @@ class CombatSystem{
   // ---------- main update ----------
   update(dt,player,controls){
     this.time+=dt;
+    const integ=integrityOf(player);
+    if(integ<this.minIntegrity)this.minIntegrity=integ;
     if(this.mission&&this.state==='active'){
       this.missionTime+=dt;
       if(this.mission.time>0&&this.missionTime>this.mission.time)
@@ -761,9 +898,48 @@ class CombatSystem{
         selected:this.selected===en};
     });
   }
+  /** Secondary objectives of the current mission, evaluated live.
+   *  They shape the grade and rewards; failing one never fails the
+   *  mission. 'pending' while still achievable, 'done'/'lost' when
+   *  decided. */
+  secondaryStatus(player){
+    if(!this.mission||!this.mission.secondary)return [];
+    const acc=this.shots?this.cannonHits/Math.max(1,this.shots):0;
+    return this.mission.secondary.map(sec=>{
+      let state='pending';
+      if(sec.id==='limpo')state=this.minIntegrity>=0.85?'pending':'lost';
+      else if(sec.id==='canhao')state=this.missilesFired===0?'pending':'lost';
+      else if(sec.id==='rapido'){
+        const limit=this.mission.id==='patrol'?390:this.mission.par||0;
+        state=this.missionTime<=limit?'pending':'lost';
+      }
+      else if(sec.id==='precisao'){
+        const need=this.mission.id==='ultima'?0.3:0.25;
+        state=this.shots>=30?(acc>=need?'pending':'lost'):'pending';
+      }
+      if(this.state==='complete'&&state==='pending')state='done';
+      return {id:sec.id,label:sec.label,state};
+    });
+  }
+  /** Closure rate (m/s, + closing) and aspect for the selected target. */
+  targetInfo(player){
+    const e=this.selected;
+    if(!e)return null;
+    const rel=V.sub(e.flight.pos,player.pos),dist=V.len(rel);
+    const rv=V.sub(e.flight.vel,player.vel);
+    const closure=dist>1?-V.dot(rv,rel)/dist:0;
+    return {enemy:e,dist,closure,role:e.role,integrity:e.integrity,
+      altDiff:e.flight.pos[1]-player.pos[1]};
+  }
   summary(){
+    const sec=this.secondaryStatus(null);
     return {score:this.score,kills:this.kills,neutralized:this.neutralized,shots:this.shots,hits:this.hits,
+      cannonHits:this.cannonHits,
       accuracy:this.shots?Math.min(1,this.cannonHits/this.shots):0,missiles:this.missilesFired,
-      time:this.missionTime,win:this.state==='complete',reason:this.endReason};
+      time:this.missionTime,win:this.state==='complete',reason:this.endReason,
+      integrity:this.minIntegrity,bestStreak:this.bestStreak,
+      flaresUsed:this.flaresUsed,flaresEffective:this.flaresEffective,
+      secondary:sec,secondaryDone:sec.filter(x=>x.state==='done').length,
+      secondaryTotal:sec.length,parTime:this.mission?this.mission.par||0:0};
   }
 }

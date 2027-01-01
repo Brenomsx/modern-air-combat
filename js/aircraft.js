@@ -14,6 +14,9 @@ const AIRCRAFT={
     // Relative inertia factors (1.0 = baseline fighter). Lower = snappier.
     Iroll:0.78,Ipitch:0.85,Iyaw:0.90,
     gearHeight:2.05,twin:false,engines:1,engineOffset:0,eye:[0,1.18,-3.7],
+    // Operação Final personality: snappy spool, generous low-speed alpha,
+    // thrust fades faster with altitude, fewer countermeasures.
+    spoolMul:0.82,altFade:0.8,lowSpeed:1.12,flares:18,
     paint:[0.43,0.47,0.52],paint2:[0.33,0.37,0.42],
     stats:{Velocidade:82,Agilidade:92,Estabilidade:66}
   },
@@ -24,6 +27,9 @@ const AIRCRAFT={
     maxG:8.5,minG:-3.5,rollRate:3.6,pitchRate:1.2,yawRate:0.55,rollTau:0.2,pitchTau:0.23,
     Iroll:1.35,Ipitch:1.25,Iyaw:1.40,
     gearHeight:2.15,twin:true,engines:2,engineOffset:0.72,eye:[0,1.3,-4.4],
+    // Operação Final personality: heavier spool, thrust retained at
+    // altitude (twin turbofans), calmer low-speed behaviour, more flares.
+    spoolMul:1.18,altFade:0.58,lowSpeed:0.94,flares:30,
     paint:[0.30,0.33,0.37],paint2:[0.22,0.25,0.29],
     stats:{Velocidade:94,Agilidade:74,Estabilidade:86}
   }

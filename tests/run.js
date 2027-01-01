@@ -225,7 +225,7 @@ const finite3 = v => Array.isArray(v) && v.every(Number.isFinite);
 // and reusing the shell also exercises run-to-run reset harder. A second,
 // corrupt-save Game is built near the end.
 const shared = newGame(JSON.stringify({ aircraft: 'kestrel', touch: true }),
-  JSON.stringify({ unlocked: 4, best: {}, totalScore: 0 }));
+  JSON.stringify({ unlocked: 6, best: {}, totalScore: 0 }));
 
 // ------------------------------------------------------------ startup path
 {
@@ -271,7 +271,7 @@ for (const plane of ['kestrel', 'vanta']) {
   const { game, sandbox } = shared;
   game.pickAircraft('vanta');
   const missions = vm.runInContext('MISSIONS.map(m=>m.id)', sandbox);
-  eq('four missions', missions.length, 4);
+  eq('six campaign missions', missions.length, 6);
   for (const id of missions) {
     game.startMission(id);
     eq(`mission active (${id})`, game.combat.state, 'active');
@@ -306,7 +306,7 @@ for (const plane of ['kestrel', 'vanta']) {
   game.startMission('nao-existe');
   eq('invalid mission does not start', game.state, 'menu');
   check('invalid mission not saved as current', game.settings.mission !== 'nao-existe');
-  game.progress.unlocked = 4;
+  game.progress.unlocked = 6;
 }
 
 // -------------------------------------------------------- frozen weapon rules
@@ -427,7 +427,7 @@ for (const plane of ['kestrel', 'vanta']) {
   check('sensitivity finite', Number.isFinite(game.input.sensitivity));
   check('invalid mission sanitised', game.settings.mission !== 'nao-existe');
   check('invalid difficulty sanitised', ['easy', 'normal', 'hard'].includes(game.settings.difficulty));
-  check('progress unlocked sanitised', Number.isFinite(game.progress.unlocked) && game.progress.unlocked >= 1 && game.progress.unlocked <= 4,
+  check('progress unlocked sanitised', Number.isFinite(game.progress.unlocked) && game.progress.unlocked >= 1 && game.progress.unlocked <= 6,
     String(game.progress.unlocked));
   check('progress total sanitised', Number.isFinite(game.progress.totalScore));
   frames(game, 5);
@@ -649,6 +649,223 @@ shared.game.settings.difficulty = 'normal';
   eq('result free flight sets free mode', game.settings.mode, 'free');
   eq('result free flight is flying', game.state, 'flying');
   game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: campanha
+{
+  const { game, sandbox } = shared;
+  const missions = vm.runInContext('MISSIONS', sandbox);
+  eq('campaign has 6 missions', missions.length, 6);
+  for (const m of missions) {
+    check(`briefing present (${m.id})`, typeof m.briefing === 'string' && m.briefing.length > 30);
+    check(`secondary objectives (${m.id})`, Array.isArray(m.secondary) && m.secondary.length >= 2);
+    check(`role mix per wave (${m.id})`, Array.isArray(m.roles) && m.roles.length >= 1);
+    check(`par time (${m.id})`, m.par > 0);
+  }
+  check('final mission has ace', missions[5].ace === true);
+  // Briefing screen renders from the definition.
+  game.openBriefing('ultima');
+  const bb = sandbox.document.getElementById('briefingBody').innerHTML;
+  check('briefing shows objective', /neutralizar 7/.test(bb), bb.slice(0, 120));
+  check('briefing shows secondary', /Objetivos secundários/.test(bb));
+  check('briefing shows flare count', /sinalizadores/.test(bb));
+  game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: papéis de IA
+{
+  const { game, sandbox } = shared;
+  game.pickAircraft('vanta');
+  game.progress.unlocked = 6;
+  game.startMission('ultima');
+  const c = game.combat;
+  check('wave 1 roles assigned', c.enemies.every(e => typeof e.role === 'string' && e.role.length > 2));
+  // Force the ace wave composition deterministically.
+  c.wave = 2; c.enemies.length = 0; c.kills = 0; c.neutralized = 0;
+  c.spawnWave(game.flight);
+  check('ace spawns in final wave', c.enemies.some(e => e.role === 'as'),
+    c.enemies.map(e => e.role).join(','));
+  const ace = c.enemies.find(e => e.role === 'as');
+  check('ace flies the twin', ace.type === 'vanta');
+  // Ace retreats later than a wingman (role threshold).
+  const roles = vm.runInContext('ENEMY_ROLES', sandbox);
+  check('ace retreat threshold lower', roles.as.retreatAt < roles.ala.retreatAt);
+  check('heavy banks less', roles.pesado.bank < roles.cacador.bank);
+  // Long combat soak with roles: finite, no fatal, enemies manoeuvre.
+  game.input.setThrottle(0.92);
+  frames(game, 900); // 15 s
+  check('role combat soak finite', finite3(game.flight.pos) && !game.dead);
+  check('enemies still finite', c.enemies.every(e => finite3(e.flight.pos)));
+  game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: sinalizadores
+{
+  const { game } = shared;
+  game.pickAircraft('kestrel');
+  game.startMission('intercept');
+  const c = game.combat, f = game.flight;
+  eq('kestrel flare stock', c.flares, 18);
+  // Inbound enemy missile inside flare range gets decoyed.
+  const e = c.enemies[0];
+  c.launchMissile(e, e.flight, 'player');
+  const m = c.missiles.find(x => x.active && x.target === 'player');
+  m.pos = [f.pos[0] + 800, f.pos[1], f.pos[2] - 800];
+  const before = c.flares;
+  check('flare deploys', c.deployFlare(f) === true);
+  eq('flare stock decremented', c.flares, before - 1);
+  check('missile decoyed', m.decoyed === true);
+  check('flare cooldown blocks spam', c.deployFlare(f) === false);
+  // Decoyed missile expires and counts as effective, never hits.
+  const hpBefore = f.health.body;
+  for (let i = 0; i < 200 && m.active; i++) c.stepMissiles(1 / 60, f);
+  check('decoyed missile expired', !m.active);
+  eq('flare effective counted', c.flaresEffective, 1);
+  eq('player untouched by decoyed missile', f.health.body, hpBefore);
+  // Empty stock denies cleanly.
+  c.flares = 0; c.flareCd = 0;
+  check('empty flare stock denied', c.deployFlare(f) === false);
+  game.pickAircraft('vanta');
+  game.startMission('intercept');
+  eq('vanta flare stock', game.combat.flares, 30);
+  game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: perfil
+{
+  const { sandbox } = shared;
+  const R = vm.runInContext(`(() => {
+    const ids = MISSIONS.map(m => m.id);
+    // Legacy v1 save migrates, keeping unlocks/best/total.
+    const legacy = sanitizeProfile({unlocked:4,best:{intercept:5000,lixo:9},totalScore:7000}, ids);
+    // Hostile save cannot unlock everything or inject NaN.
+    const hostile = sanitizeProfile({unlocked:'x',best:{intercept:'abc'},totalScore:NaN,
+      stats:{kills:'999999999999'},achievements:{'primeiro-abate':1,'hack':1},
+      paints:['aurora','hack'],history:[{mission:'hack',score:'x'}]}, ids);
+    const gradeS = gradeOf({win:true,integrity:0.98,accuracy:0.85,time:120,parTime:240,secondaryDone:2,secondaryTotal:2});
+    const gradeC = gradeOf({win:false,integrity:1,accuracy:1,time:10,parTime:240});
+    const p = emptyProfile();
+    const r1 = recordSortie(p,{mission:'defense',missionIndex:1,win:true,score:6000,
+      kills:4,shots:100,cannonHits:40,accuracy:0.4,missiles:1,time:300,
+      integrity:0.95,parTime:330,secondaryDone:2,secondaryTotal:2,
+      aircraft:'vanta',difficulty:'normal'}, ids);
+    const r2 = recordSortie(p,{mission:'ultima',missionIndex:5,win:true,score:12000,
+      kills:7,shots:200,cannonHits:90,accuracy:0.45,missiles:2,time:500,
+      integrity:0.9,parTime:600,secondaryDone:2,secondaryTotal:2,
+      aircraft:'vanta',difficulty:'hard'}, ids);
+    return {legacy, hostile, gradeS, gradeC, p,
+      ach1: r1.newAchievements.map(a=>a.id), paint1: r1.unlockedPaint && r1.unlockedPaint.id,
+      paint2: r2.unlockedPaint && r2.unlockedPaint.id, rank: rankOf(90000).name};
+  })()`, sandbox);
+  eq('legacy unlocks preserved', R.legacy.unlocked, 4);
+  eq('legacy best preserved', R.legacy.best.intercept, 5000);
+  check('legacy unknown mission dropped', !('lixo' in R.legacy.best));
+  eq('hostile unlocked sanitised', R.hostile.unlocked, 1);
+  check('hostile total finite', Number.isFinite(R.hostile.totalScore));
+  check('hostile achievement whitelist', R.hostile.achievements['primeiro-abate'] === true && !R.hostile.achievements.hack);
+  check('hostile paint whitelist', R.hostile.paints.includes('aurora') && !R.hostile.paints.includes('hack'));
+  eq('clean accurate win grades S', R.gradeS, 'S');
+  eq('loss grades C', R.gradeC, 'C');
+  check('first sortie unlocks desert paint', R.paint1 === 'deserto', String(R.paint1));
+  check('campaign win unlocks aurora paint', R.paint2 === 'aurora', String(R.paint2));
+  check('achievements earned', R.ach1.includes('primeiro-abate') && R.ach1.includes('missao-limpa'),
+    R.ach1.join(','));
+  eq('history recorded', R.p.history.length, 2);
+  eq('top rank', R.rank, 'Ás da Aurora');
+}
+
+// ------------------------------------------------- Operação Final: resultado/nota
+{
+  const { game, sandbox } = shared;
+  game.pickAircraft('vanta');
+  game.progress.unlocked = 6;
+  const totalBefore = game.progress.totalScore;
+  game.startMission('intercept');
+  const c = game.combat;
+  c.kills = 2; c.shots = 50; c.cannonHits = 25; c.score = 4500;
+  c.state = 'complete'; c.endReason = 'Todos os objetivos cumpridos.';
+  game.showResult();
+  eq('result state', game.state, 'result');
+  const body = sandbox.document.getElementById('resultBody').innerHTML;
+  check('result shows grade', /Nota [SABC]/.test(body), body.slice(0, 160));
+  check('result shows secondary', /Objetivos secundários/.test(body));
+  check('result cannon accuracy consistent', /Precisão do canhão: 50% \(25\/50\)/.test(body), body);
+  check('score recorded once', game.progress.totalScore === totalBefore + 4500,
+    game.progress.totalScore + ' vs ' + totalBefore);
+  game.showResult(); // idempotent: no double recording
+  check('result idempotent', game.progress.totalScore === totalBefore + 4500);
+  game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: treino/noite/mundo
+{
+  const { game, sandbox } = shared;
+  game.startTutorial();
+  eq('tutorial flying', game.state, 'flying');
+  eq('tutorial objectives', game.objectives.length, 5);
+  check('tutorial first objective is throttle', /TURBO/.test(game.objectives[0].t));
+  game.toMenu();
+  eq('tutorial cleared at menu', game.tutorial, false);
+  // Night environment exists and applies.
+  game.settings.time = 'night'; game.applySettings();
+  check('night env dark', game.env.fog[0] < 0.1, JSON.stringify(game.env.fog));
+  game.settings.time = 'day'; game.applySettings();
+  // Landmarks built with colliders.
+  check('sites mesh built', !!game.world.sites);
+  check('forward strip present', !!game.world.forwardStrip);
+  check('lighthouse present', !!game.world.lighthouse);
+  check('defence sites present', game.world.defenceSites.length === 2);
+  check('site colliders registered',
+    game.world.colliders.some(c => c.name === 'farol'));
+  // Pilot panel renders.
+  game.openPilot();
+  const pb = sandbox.document.getElementById('pilotBody').innerHTML;
+  check('pilot panel shows rank', /Patente/.test(pb));
+  check('pilot panel shows achievements', /Conquistas/.test(pb));
+  game.toMenu();
+}
+
+// ------------------------------------------------- Operação Final: auditoria UI
+{
+  const { game, sandbox } = shared;
+  // Brake: touch hold survives keyboard B release (combined source).
+  game.input.brakeHeld = true;
+  game.input.keys = {};
+  check('touch brake held', game.input.read(0.016).brake === true);
+  game.input.brakeHeld = false; game.input.keys = { KeyB: true };
+  check('keyboard brake held', game.input.read(0.016).brake === true);
+  game.input.keys = {};
+  check('brake released', game.input.read(0.016).brake === false);
+  // Mouse drag look on the canvas (desktop).
+  const canvas = sandbox.document.getElementById('gl');
+  const yawBefore = game.input.look.yaw;
+  canvas.dispatch('pointerdown', { pointerId: 7, pointerType: 'mouse', clientX: 400, clientY: 200 });
+  canvas.dispatch('pointermove', { pointerId: 7, pointerType: 'mouse', clientX: 340, clientY: 200 });
+  check('mouse drag look moves yaw', game.input.look.yaw !== yawBefore,
+    yawBefore + ' -> ' + game.input.look.yaw);
+  canvas.dispatch('pointerup', { pointerId: 7, pointerType: 'mouse' });
+  eq('mouse look released', game.input.look.dragging, false);
+  game.input.look.yaw = 0;
+}
+
+// ------------------------------------------------- Operação Final: soak longo
+{
+  const { game } = shared;
+  for (const diff of ['easy', 'normal', 'hard']) {
+    game.settings.difficulty = diff;
+    game.pickAircraft(diff === 'hard' ? 'kestrel' : 'vanta');
+    game.progress.unlocked = 6;
+    game.startMission('ceu');
+    game.input.setThrottle(0.95);
+    frames(game, 1800); // 30 s de combate por dificuldade
+    check(`soak 30s finite (${diff})`, finite3(game.flight.pos) && !game.dead);
+    check(`soak enemies finite (${diff})`,
+      game.combat.enemies.every(e => finite3(e.flight.pos)));
+    check(`soak particles bounded (${diff})`, game.particles.length <= 500,
+      'n=' + game.particles.length);
+    game.toMenu();
+  }
+  game.settings.difficulty = 'normal';
 }
 
 // ------------------------------------------------------------------- pt-BR

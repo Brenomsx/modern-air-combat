@@ -26,7 +26,7 @@ class Input{
     const codes={
       KeyC:'camera',KeyG:'gear',Space:'pause',Escape:'pause',
       KeyV:'airbrake',KeyR:'recenter',KeyH:'help',
-      KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target'
+      KeyT:'secondary',KeyB:'brake',Tab:'target',KeyY:'target',KeyJ:'flare'
     };
     addEventListener('keydown',e=>{
       // Form fields keep their keys; a focused button only keeps Space/Enter
@@ -40,7 +40,6 @@ class Input{
     addEventListener('keyup',e=>{
       this.keys[e.code]=false;
       if(e.code==='Space')e.preventDefault();
-      if(e.code==='KeyB')this.brakeHeld=false;
     });
     addEventListener('blur',()=>this.release());
 
@@ -134,9 +133,14 @@ class Input{
         this.on(action);
         setTimeout(()=>el.classList.remove('pressed'),130);
       });
+      const clear=()=>el.classList.remove('pressed');
+      el.addEventListener('pointercancel',clear);
+      el.addEventListener('pointerup',clear);
+      this._bindResets.push(clear);
     };
     holdBtn(dom.fire,()=>{this.fireHeld=true;},()=>{this.fireHeld=false;});
     tap(dom.secondary,'secondary');
+    tap(dom.flareBtn,'flare');
     tap(dom.targetBtn,'target');
     tap(dom.gearBtn,'gear');
     tap(dom.airbrakeBtn,'airbrake');
@@ -181,6 +185,22 @@ class Input{
 
     const v=dom.view;
     if(v&&v!==lookZone){
+      // Desktop mouse-drag look (audit: lookZone is hidden with touch
+      // off, so drag-look never worked on PC). Same pts map as touch.
+      v.addEventListener('pointerdown',e=>{
+        if(e.pointerType==='touch')return;
+        pts.set(e.pointerId,[e.clientX,e.clientY]);
+      });
+      v.addEventListener('pointermove',e=>{
+        const p0=pts.get(e.pointerId);if(!p0)return;
+        this.look.dragging=true;
+        this.look.yaw-=(e.clientX-p0[0])*0.0052*this.sensitivity;
+        this.look.pitch=clamp(this.look.pitch-(e.clientY-p0[1])*0.0036*this.sensitivity,-1.15,1.15);
+        p0[0]=e.clientX;p0[1]=e.clientY;
+      });
+      const liftMouse=e=>{pts.delete(e.pointerId);if(!pts.size)this.look.dragging=false;};
+      v.addEventListener('pointerup',liftMouse);
+      v.addEventListener('pointercancel',liftMouse);
       v.addEventListener('wheel',e=>{
         e.preventDefault();
         this.look.zoom=clamp(this.look.zoom*(1+Math.sign(e.deltaY)*0.1),0.55,2.8);
@@ -224,21 +244,44 @@ class Input{
 
   read(dt){
     const k=this.keys,down=(...c)=>c.some(n=>k[n]);
+    // Gamepad (optional): left stick flies, right stick looks, RT fire,
+    // LT boost, A missile, B target, X flare, Y camera, LB/RB rudder.
+    let pad=null;
+    try{
+      const pads=navigator.getGamepads?navigator.getGamepads():[];
+      for(const gp of pads)if(gp&&gp.connected){pad=gp;break;}
+    }catch(_){pad=null;}
+    this._padFire=false;this._padBoost=false;
+    if(pad){
+      const dz=v=>Math.abs(v)<0.14?0:v;
+      const ax=dz(pad.axes[0]||0),ay=dz(pad.axes[1]||0);
+      if(ax||ay)this.stick=[ax,ay];
+      const lx=dz(pad.axes[2]||0),ly=dz(pad.axes[3]||0);
+      if(lx||ly){this.look.yaw-=lx*dt*2.2;this.look.pitch=clamp(this.look.pitch-ly*dt*1.6,-1.15,1.15);}
+      const btn=i=>!!(pad.buttons[i]&&pad.buttons[i].pressed);
+      this._padFire=btn(7);this._padBoost=btn(6);
+      if(btn(4))this.rudder=-1;else if(btn(5))this.rudder=1;
+      const edge=(i,action)=>{const now=btn(i),was=this['_pad'+i];
+        this['_pad'+i]=now;if(now&&!was)this.on(action);};
+      edge(0,'secondary');edge(1,'target');edge(2,'flare');edge(3,'camera');
+      edge(9,'pause');
+      if(btn(6)||btn(7))this.setThrottle(clamp(this.throttle+dt*(btn(7)?0.5:0.9),0,1));
+    }
     const axis=(cur,target)=>cur+clamp(target-cur,-dt*(target?6.5:10),dt*(target?6.5:10));
     this.kb.pitch=axis(this.kb.pitch,(down('KeyS','ArrowDown')?1:0)-(down('KeyW','ArrowUp')?1:0));
     this.kb.roll=axis(this.kb.roll,(down('KeyD','ArrowRight')?1:0)-(down('KeyA','ArrowLeft')?1:0));
     this.kb.yaw=axis(this.kb.yaw,(down('KeyE')?1:0)-(down('KeyQ')?1:0));
     if(down('ShiftLeft','ShiftRight','KeyX'))this.setThrottle(this.throttle+dt*0.85);
     if(down('ControlLeft','ControlRight','KeyZ'))this.setThrottle(this.throttle-dt*0.85);
-    if(down('KeyB'))this.brakeHeld=true;
+    const brake=this.brakeHeld||down('KeyB'); // touch RODA ou tecla B
 
     const inv=this.invert?-1:1;
     const pitch=clamp(this._curve(this.stick[1])+this.kb.pitch,-1,1)*inv;
     const roll=clamp(this._curve(this.stick[0])+this.kb.roll,-1,1);
     const yaw=clamp(this.rudder+this.kb.yaw,-1,1);
-    const boost=this.boostHeld||(down('ShiftLeft','ShiftRight')&&this.throttle>0.98);
-    const fire=this.fireHeld||down('KeyF');
+    const boost=this.boostHeld||this._padBoost||(down('ShiftLeft','ShiftRight')&&this.throttle>0.98);
+    const fire=this.fireHeld||this._padFire||down('KeyF');
 
-    return{pitch,roll,yaw,throttle:this.throttle,brake:this.brakeHeld,boost,fire};
+    return{pitch,roll,yaw,throttle:this.throttle,brake,boost,fire};
   }
 }

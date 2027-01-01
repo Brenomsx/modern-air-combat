@@ -82,7 +82,8 @@ class Cockpit{
       text(val,cx,cy,26);text(label,cx,cy+r+8,17,'#7f9aa6');};
     const ab=f.spool>0.86;
     arc(92,100,48,f.spool,'RPM %',Math.round(62+f.spool*38),ab?'#ffb02e':'#4be08a');
-    arc(248,100,48,f.spool*0.8+(1-f.health.engine)*0.35,'EGT °C',Math.round(380+f.spool*520+(1-f.health.engine)*260),f.health.engine<0.6?'#ff5348':'#4be08a');
+    const engWorst=(f.isTwin&&f.isTwin())?Math.min(f.health.engineL,f.health.engineR):f.health.engine;
+    arc(248,100,48,f.spool*0.8+(1-engWorst)*0.35,'EGT °C',Math.round(380+f.spool*520+(1-engWorst)*260),engWorst<0.6?'#ff5348':'#4be08a');
     // damage silhouette
     const col=k=>f.health[k]>0.8?'#2f7d55':f.health[k]>0.45?'#d8a11d':'#e2453b';
     const poly=(pts,c)=>{g.fillStyle=c;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill();};

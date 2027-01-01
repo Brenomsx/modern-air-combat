@@ -1,4 +1,4 @@
-# Modern Air Combat — Beta Final
+# Modern Air Combat — Operação Final
 
 Browser-based 3D free-flight / arcade combat fighter sim (WebGL 1, **zero external dependencies**).
 
@@ -9,6 +9,32 @@ Browser-based 3D free-flight / arcade combat fighter sim (WebGL 1, **zero extern
 **Advanced flight physics + accessible arcade controls + immersive presentation.**
 
 Aircraft keep mass, inertia, lift/drag, stall, engine damage, and asymmetric thrust. An intelligent **assistance layer** sits between your thumbs and the physics so casual players can fly immediately without erasing aircraft personality.
+
+## Operação Final — Complete Game Overhaul
+
+- **Campaign of 6 missions** with real briefings, secondary objectives,
+  radio calls, kill streaks and S/A/B/C grades; the finale fields an ace.
+- **Enemy roles** (caçador, interceptador, ala, pesado, ás): distinct
+  energy, burst, evasion (notch vs break, scissors), wingman station
+  keeping and retreat thresholds on the same flight/damage model.
+- **Flares/countermeasures** (`J` / SINALIZ.): finite stock per aircraft
+  (Kestrel 18, Vanta 30), decoy inbound missiles, effectiveness tracked.
+- **Pilot record:** rank, lifetime stats, history, 15 achievements and
+  5 unlockable paints, migrated from the legacy save and sanitised
+  against corrupt data.
+- **World landmarks:** forward strip, harbour with cranes and ship,
+  lighthouse, air-defence sites, mountain relay, dry western region,
+  drifting clouds and a night environment.
+- **Aircraft personality:** Kestrel spools faster, keeps thrust at
+  altitude and bites at low speed; Vanta is heavier, faster and carries
+  more flares.
+- **HUD/UX:** radar clear of the mission box, target role/closure/
+  integrity block, missile resupply bar, flare count, own-ship damage
+  silhouette, RWR bearing, guided training, gamepad support, deadzone /
+  vibration / camera-shake / reduce-flash settings.
+- Frozen rules unchanged: 1.15 s lock-on, 45 s missile resupply,
+  particle budget 260/40/200 = 500. The ace carries missiles on any
+  difficulty in the finale (documented mission threat).
 
 ## Cycle 3-3 — Complete Air Combat
 
@@ -42,14 +68,16 @@ sequential unlocks and per-mission best scores are saved on the device.
 | 2 | Defesa da Base | 2 waves, destroy 4 hostiles in 6 min |
 | 3 | Patrulha Armada | Fly 3 patrol points and destroy 2 interceptors in 7 min |
 | 4 | Céu Hostil | 3 escalating waves, destroy 6 hostiles |
+| 5 | Ataque ao Amanhecer | 2 waves, destroy 5 hostiles in 7 min |
+| 6 | Última Linha | 3 waves, destroy 7 hostiles, ace in the final wave |
 
 Scoring: kills × difficulty multiplier, patrol points, time and cannon
 accuracy bonuses. Enemies fly the same flight/damage model as the player:
 a damaged enemy smokes, loses performance, retreats when badly hurt and
 falls burning when destroyed. Difficulties (Fácil/Normal/Difícil) change
 enemy reaction, aim, bursts, evasion and aggression — never player physics.
-Enemy missiles appear only on Difícil; there are no flares yet, hard
-evasion breaks the seeker track.
+Enemy missiles appear on Difícil (and on the finale ace); flares (`J`)
+decoy them, hard evasion also breaks the seeker track.
 
 ### HUD
 
