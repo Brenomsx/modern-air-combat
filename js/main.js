@@ -300,7 +300,7 @@ class Game{
     this.hud.resize(w,h);
     document.body.classList.toggle('portrait',h>w);
   }
-  // ---------- UI ----------
+  // ---------- UI (Operação Interface: apresentação apenas; regras intactas) ----------
   show(name){
     for(const id of ['menu','settings','controls','pause','crash','result','briefing','pilot'])$(id).hidden=id!==name;
     const flying=this.state==='flying';
@@ -309,6 +309,19 @@ class Game{
     $('touch').hidden=!useTouch;
     // Hide redundant top CAM/GEAR/SPD BRK when the thumb cluster is active
     document.body.classList.toggle('touch-controls',!!useTouch);
+    // "Reduzir piscadas" também acalma as animações dos menus.
+    document.body.classList.toggle('reduce-flash',!!this.settings.reduceFlash);
+    if(name==='pause'||name==='crash'){
+      const ctx=this.combat.mission
+        ?'Missão <b>'+this.combat.mission.name+'</b> · '+this.combat.score+' pts'
+        :(this.tutorial?'Treino guiado':'Voo livre');
+      const el=$(name==='pause'?'pauseContext':'crashContext');
+      if(el)el.innerHTML=ctx+' · Aeronave <b>'+this.def().name+'</b>';
+    }
+    if(name){
+      const el=$(name);
+      el.classList.remove('enter');void el.offsetWidth;el.classList.add('enter');
+    }
   }
   bindUI(){
     const click=(id,fn)=>$(id).addEventListener('click',e=>{fn();e.currentTarget.blur();});
@@ -343,6 +356,9 @@ class Game{
     click('btnResultMain',()=>this.toMenu());
     $('selDifficulty').addEventListener('change',e=>{
       this.settings.difficulty=e.target.value;this.save();this.renderMissionList();});
+    // Controle segmentado de dificuldade (o select oculto continua a fonte).
+    for(const [id,val] of [['btnDiffEasy','easy'],['btnDiffNormal','normal'],['btnDiffHard','hard']])
+      click(id,()=>{this.settings.difficulty=val;this.save();this.renderMissionList();});
     this.setMode(this.settings.mode||'free');
     // Top-bar + desktop actions. Use pointerdown so mobile taps are reliable.
     // Touch-cluster buttons (CAM/GEAR/BRK) are handled ONLY by Input → this.input.on
@@ -367,13 +383,22 @@ class Game{
         this.toast('Pintura: '+paintById(e.target.value).name,2);
       }else{this.toast('Pintura bloqueada — '+paintById(e.target.value).unlock,3);
         e.target.value=this.settings.paint;}
+      this.renderPaints();
       e.target.blur();
     });
+    // Selo de valor ao lado de cada slider (só apresentação).
+    const fmtVal=(k,v)=>k==='sensitivity'||k==='shake'?'×'+(+v).toFixed(k==='shake'?1:2)
+      :Math.round(+v*100)+'%';
+    const badge=(k,v)=>{const b=$('val-'+k);if(b)b.textContent=fmtVal(k,v);};
     for(const el of document.querySelectorAll('[data-set]')){
       const k=el.dataset.set;
       if(el.type==='checkbox')el.checked=!!this.settings[k];else el.value=this.settings[k];
+      if(el.type==='range')badge(k,this.settings[k]);
       el.addEventListener('input',()=>{
         this.settings[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;
+        if(el.type==='range')badge(k,this.settings[k]);
+        if(k==='reduceFlash')
+          document.body.classList.toggle('reduce-flash',!!this.settings.reduceFlash);
         this.applySettings();if(k==='quality'){this.scale=1;this.slow=0;this.particleCap=500;if(this.combat)this.combat.perfCap=5;this.resize();}
       });
     }
@@ -388,30 +413,63 @@ class Game{
   }
   renderMissionList(){
     const list=$('missionList');list.innerHTML='';
+    const tempo=m=>m.time?'⏱ '+Math.round(m.time/60)+' min':'⏱ sem limite';
     MISSIONS.forEach((m,i)=>{
       const b=document.createElement('button');
+      b.className='missionCard';
       const locked=i>=this.progress.unlocked;
       const best=this.progress.best[m.id];
       const grade=this.progress.grades[m.id];
-      b.innerHTML=`<b>${m.name}</b><span>${locked?'🔒 Complete a anterior':
-        (best?'Recorde: '+best+' pts':'Objetivo: neutralizar '+m.kills)+(grade?' · Nota '+grade:'')}</span>`;
+      const nome=m.name.replace(/^\d+\s*·\s*/,'');
+      const objetivo=m.type==='patrol'
+        ?'Patrulhar '+m.waypoints+' pontos · neutralizar '+m.kills+' hostis'
+        :'Neutralizar '+m.kills+' hostis em '+m.waves+' onda'+(m.waves>1?'s':'');
+      b.innerHTML=
+        '<span class="mNum">'+String(i+1).padStart(2,'0')+'</span>'+
+        '<span class="mMain"><span class="mName">'+nome+'</span>'+
+        '<span class="mObj">'+(locked?'🔒 Complete a operação anterior para liberar':objetivo)+'</span>'+
+        '<span class="mMeta"><span>'+m.waves+' onda'+(m.waves>1?'s':'')+'</span>'+
+        '<span>'+tempo(m)+'</span>'+
+        (best?'<span class="rec">Recorde '+best+' pts</span>':'')+
+        (grade?'<span class="nota">Nota '+grade+'</span>':'')+
+        '</span></span>';
       b.disabled=locked;
       b.setAttribute('aria-pressed',this.settings.mission===m.id);
+      b.setAttribute('aria-label',m.name+(locked?' (bloqueada)':''));
       b.addEventListener('click',e=>{this.settings.mission=m.id;this.save();this.renderMissionList();e.currentTarget.blur();});
       list.appendChild(b);
     });
     $('selDifficulty').value=this.settings.difficulty||'normal';
+    for(const [id,val] of [['btnDiffEasy','easy'],['btnDiffNormal','normal'],['btnDiffHard','hard']]){
+      const seg=$(id);if(seg)seg.setAttribute('aria-pressed',this.settings.difficulty===val);
+    }
+    // Resumo da operação selecionada antes do briefing.
     const m=MISSIONS.find(x=>x.id===this.settings.mission)||MISSIONS[0];
-    $('missionInfo').textContent=m.briefing||m.desc;
+    const ameacas=[...new Set((m.roles||[]).flat())]
+      .map(r=>ENEMY_ROLES[r]?ENEMY_ROLES[r].label:r).join(' · ');
+    $('missionInfo').innerHTML=
+      '<span class="msTitle">'+m.name+'</span> · '+(COMBAT_DIFF[this.settings.difficulty]||COMBAT_DIFF.normal).label+'<br>'+
+      (m.briefing||m.desc)+
+      '<ul>'+(m.secondary||[]).map(x=>'<li>Secundário: '+x.label+'</li>').join('')+'</ul>'+
+      '<b>Ameaças:</b> '+ameacas+' · '+tempo(m)+
+      (this.progress.best[m.id]?' · <b>Recorde:</b> '+this.progress.best[m.id]+' pts'+
+        (this.progress.grades[m.id]?' · Nota '+this.progress.grades[m.id]:''):'');
     this.renderPilotLine();
   }
   saveProgress(){try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}}
   renderPilotLine(){
     const el=$('pilotLine');if(!el)return;
     const r=rankOf(this.progress.totalScore);
-    el.textContent='Patente: '+r.name+' · '+this.progress.totalScore+' pts'+
-      (r.next?' · faltam '+r.toNext+' para '+r.next:'')+
-      ' · Abates: '+this.progress.stats.kills;
+    const idx=Math.max(0,RANKS.findIndex(x=>x.name===r.name));
+    const chev=[0,1,2].map(i=>'<i class="'+(idx>i?'on':'')+'"></i>').join('');
+    el.innerHTML=
+      '<span class="chev" aria-hidden="true">'+chev+'</span>'+
+      '<span class="pcMain"><span class="pcLabel">Patente</span>'+
+      '<span class="pcRank" style="display:block">'+r.name+'</span>'+
+      '<span class="rankBar" style="display:block"><b style="width:'+Math.round(r.frac*100)+'%"></b></span>'+
+      '<span class="pcSub">'+(r.next?'Faltam '+r.toNext+' pts para '+r.next:'Patente máxima da esquadrilha')+
+      ' · Abates: '+this.progress.stats.kills+'</span></span>'+
+      '<span class="pcPts"><b>'+this.progress.totalScore+'</b><span>PONTOS</span></span>';
   }
   renderPaints(){
     const sel=$('selPaint');if(!sel)return;
@@ -424,6 +482,28 @@ class Game{
     }
     sel.value=this.progress.paints.includes(this.settings.paint)?this.settings.paint:'padrao';
     this.settings.paint=sel.value;
+    // Chips visuais com amostra de cor (o select oculto segue como fonte).
+    const box=$('paintChips');if(!box)return;
+    box.innerHTML='';
+    const base=[118,128,140];
+    for(const pt of PAINTS){
+      const unlocked=this.progress.paints.includes(pt.id);
+      const rgb=base.map((v,i)=>Math.max(0,Math.min(255,Math.round(v*pt.tint[i])))).join(',');
+      const chip=document.createElement('button');
+      chip.className='paintChip'+(unlocked?'':' locked');
+      chip.setAttribute('aria-pressed',this.settings.paint===pt.id);
+      chip.setAttribute('aria-label','Pintura '+pt.name+(unlocked?'':' (bloqueada: '+pt.unlock+')'));
+      chip.innerHTML='<span class="sw" style="background:rgb('+rgb+')"></span>'+pt.name+
+        (unlocked?'':' <span class="lock">🔒</span>');
+      chip.addEventListener('click',e=>{
+        if(unlocked){
+          this.settings.paint=pt.id;this.save();this.renderPaints();
+          this.toast('Pintura: '+pt.name,2);
+        }else this.toast('Pintura bloqueada — '+pt.unlock,3);
+        e.currentTarget.blur();
+      });
+      box.appendChild(chip);
+    }
   }
   openBriefing(id){
     const m=MISSIONS.find(x=>x.id===id)||MISSIONS[0];
@@ -431,22 +511,48 @@ class Game{
     if(idx>=this.progress.unlocked){this.toast('Missão bloqueada — complete a anterior',2.5);return;}
     this.settings.mission=m.id;this.save();
     const diff=COMBAT_DIFF[this.settings.difficulty];
-    const sec=(m.secondary||[]).map(x=>'• '+x.label).join('<br>');
-    const roles=[...new Set((m.roles||[]).flat())]
-      .map(r=>ENEMY_ROLES[r]?ENEMY_ROLES[r].label:r).join(', ');
+    const d=this.def();
+    const sec=(m.secondary||[]).map(x=>'<li>'+x.label+'</li>').join('');
+    const roles=[...new Set((m.roles||[]).flat())].map(r=>{
+      const role=ENEMY_ROLES[r];
+      return '<li><b>'+(role?role.label:r)+'</b>'+(role?' — '+role.desc:'')+'</li>';
+    }).join('');
+    const tempoTxt=m.time?'Tempo limite de '+Math.floor(m.time/60)+' min':'Sem tempo limite';
+    const parTxt=m.par?'Tempo de referência p/ nota: '+
+      Math.floor(m.par/60)+' min'+(m.par%60?' '+(m.par%60)+' s':''):'';
+    $('briefingTitle').textContent=m.name;
     $('briefingBody').innerHTML=
-      `<b>${m.name}</b> · Dificuldade ${diff.label}<br>${m.briefing}<br><br>`+
-      `<b>Objetivo principal:</b> neutralizar ${m.kills} hostis`+
+      '<div class="metaChips">'+
+      '<span class="metaChip amber">DIFICULDADE <b>'+diff.label+'</b></span>'+
+      '<span class="metaChip">AERONAVE <b>'+d.name+'</b></span>'+
+      '<span class="metaChip">ONDAS <b>'+m.waves+'</b></span>'+
+      '<span class="metaChip">HOSTIS <b>'+m.kills+'</b></span>'+
+      '<span class="metaChip">'+(m.time?'TEMPO <b>'+Math.floor(m.time/60)+' MIN</b>':'TEMPO <b>LIVRE</b>')+'</span>'+
+      (this.progress.best[m.id]
+        ?'<span class="metaChip">RECORDE <b>'+this.progress.best[m.id]+' PTS</b>'+
+          (this.progress.grades[m.id]?' · NOTA <b>'+this.progress.grades[m.id]+'</b>':'')+'</span>'
+        :'<span class="metaChip">SEM RECORDE AINDA</span>')+
+      '</div>'+
+      '<p class="briefLead">'+m.briefing+'</p>'+
+      '<div class="secGrid">'+
+      '<div class="secBlock amber"><h3>Objetivo principal</h3>'+
+      '<b>neutralizar '+m.kills+' hostis</b>'+
       (m.type==='patrol'?' e passar pelos '+m.waypoints+' pontos de patrulha':'')+
-      ` em ${m.waves} onda${m.waves>1?'s':''}`+
-      (m.time?` · tempo limite ${Math.floor(m.time/60)} min`:' · sem tempo limite')+`<br>`+
-      `<b>Objetivos secundários</b> (melhoram a nota):<br>${sec}<br>`+
-      `<b>Hostis esperados:</b> ${roles}<br>`+
-      `<b>Derrota:</b> ${m.time?'tempo esgotado ou ':' '}aeronave perdida.<br>`+
-      `<b>Recursos:</b> canhão com calor, 4 mísseis (reposição a cada 45 s), `+
-      `${this.def().flares||24} sinalizadores (J). Trava do míssil: 1,15 s no cone.`+
-      (this.progress.best[m.id]?`<br><b>Seu recorde:</b> ${this.progress.best[m.id]} pts`+
-        (this.progress.grades[m.id]?' · Nota '+this.progress.grades[m.id]:''):'');
+      ' em '+m.waves+' onda'+(m.waves>1?'s':'')+'.</div>'+
+      '<div class="secBlock"><h3>Objetivos secundários</h3>'+
+      '<ul>'+sec+'</ul><span>Melhoram a nota final, sem reprovar a missão.</span></div>'+
+      '<div class="secBlock danger"><h3>Hostis esperados</h3><ul>'+roles+'</ul></div>'+
+      '<div class="secBlock"><h3>Condições</h3>'+
+      tempoTxt+'.<br>'+(parTxt?parTxt+'.<br>':'')+
+      '<b>Derrota:</b> '+(m.time?'tempo esgotado ou ':'')+'aeronave perdida.</div>'+
+      '<div class="secBlock span2"><h3>Recursos a bordo · '+d.name+'</h3>'+
+      '<div class="resGrid" style="margin-top:2px">'+
+      '<div class="resTile"><b>CANHÃO</b><span>com calor · F</span></div>'+
+      '<div class="resTile"><b>4 MÍSSEIS</b><span>reposição a cada 45 s</span></div>'+
+      '<div class="resTile"><b>'+(d.flares||24)+' sinalizadores</b><span>tecla J · despistar míssil</span></div>'+
+      '<div class="resTile"><b>TRAVA 1,15 s</b><span>no cone do alvo</span></div>'+
+      '</div></div>'+
+      '</div>';
     this.sound.start();if(this.sound.ui)this.sound.ui();
     this.show('briefing');
   }
@@ -454,35 +560,91 @@ class Game{
     const p=this.progress,st=p.stats,r=rankOf(p.totalScore);
     const acc=st.shots?Math.round(100*st.cannonHits/st.shots):0;
     const mins=Math.round(st.flightSeconds/60);
+    const tempoVoo=mins>=60?Math.floor(mins/60)+'h '+(mins%60)+'min':mins+' min';
+    const idx=Math.max(0,RANKS.findIndex(x=>x.name===r.name));
+    const chev=[0,1,2].map(i=>'<i class="'+(idx>i?'on':'')+'"></i>').join('');
+    const gotCount=ACHIEVEMENTS.filter(a=>p.achievements[a.id]).length;
     const ach=ACHIEVEMENTS.map(a=>{
       const got=!!p.achievements[a.id];
-      return `${got?'🏅':'▫️'} <b>${a.name}</b> — ${a.desc}`;
-    }).join('<br>');
+      return '<div class="ach'+(got?'':' locked')+'"><span class="medal">'+(got?'🏅':'🔒')+'</span>'+
+        '<span><b>'+a.name+'</b>'+a.desc+'</span></div>';
+    }).join('');
     const hist=p.history.slice(-8).reverse().map(h=>{
       const m=MISSIONS.find(x=>x.id===h.mission);
-      return `${h.win?'✅':'❌'} ${m?m.name:h.mission} · ${h.score} pts`+
-        (h.grade?' · Nota '+h.grade:'')+` · ${h.kills} abates`;
-    }).join('<br>')||'Nenhuma missão registrada ainda.';
+      return '<li><span class="hRes '+(h.win?'win':'lose')+'">'+(h.win?'VITÓRIA':'DERROTA')+'</span>'+
+        '<span class="hName">'+(m?m.name:h.mission)+'</span>'+
+        '<span class="hMeta">'+h.score+' pts'+(h.grade?' · Nota '+h.grade:'')+
+        ' · '+h.kills+' abates</span></li>';
+    }).join('');
+    const base=[118,128,140];
+    const paints=PAINTS.map(pt=>{
+      const unlocked=p.paints.includes(pt.id);
+      const rgb=base.map((v,i)=>Math.max(0,Math.min(255,Math.round(v*pt.tint[i])))).join(',');
+      return '<span class="paintChip'+(unlocked?'':' locked')+'" style="cursor:default">'+
+        '<span class="sw" style="background:rgb('+rgb+')"></span>'+pt.name+
+        (unlocked?'':' <span class="lock">🔒</span>')+'</span>';
+    }).join('');
+    const tile=(v,label,hero)=>'<div class="metric'+(hero?' hero':'')+'"><b>'+v+'</b><span>'+label+'</span></div>';
     $('pilotBody').innerHTML=
-      `<b>Patente:</b> ${r.name} · ${p.totalScore} pts`+
-      (r.next?` (faltam ${r.toNext} para ${r.next})`:'')+`<br>`+
-      `<b>Voos:</b> ${st.flights} · <b>Tempo de voo:</b> ${mins} min · `+
-      `<b>Missões:</b> ${st.missionsWon}/${st.missionsFlown} vencidas<br>`+
-      `<b>Abates:</b> ${st.kills} · <b>Neutralizados:</b> ${st.neutralized} · `+
-      `<b>Precisão do canhão:</b> ${acc}% (${st.cannonHits}/${st.shots})<br>`+
-      `<b>Mísseis lançados:</b> ${st.missilesFired} · <b>Sinalizadores eficazes:</b> ${st.flaresEffective} · `+
-      `<b>Pousos suaves:</b> ${st.smoothLandings}<br><br>`+
-      `<b>Conquistas</b><br>${ach}<br><br><b>Últimas missões</b><br>${hist}`;
+      '<div class="pilotCard" style="margin-top:13px">'+
+      '<span class="chev" aria-hidden="true">'+chev+'</span>'+
+      '<span class="pcMain"><span class="pcLabel">Patente atual</span>'+
+      '<span class="pcRank" style="display:block">'+r.name+'</span>'+
+      '<span class="rankBar" style="display:block"><b style="width:'+Math.round(r.frac*100)+'%"></b></span>'+
+      '<span class="pcSub">'+(r.next?'Faltam '+r.toNext+' pts para '+r.next+
+        ' ('+Math.round(r.frac*100)+'% do caminho)':'Patente máxima da esquadrilha')+'</span></span>'+
+      '<span class="pcPts"><b>'+p.totalScore+'</b><span>PONTOS</span></span></div>'+
+      '<div class="metricGrid">'+
+      tile(st.missionsWon+'/'+st.missionsFlown,'Missões vencidas',true)+
+      tile(st.kills,'Abates')+
+      tile(acc+'%','Precisão do canhão')+
+      tile(tempoVoo,'Tempo de voo')+
+      tile(st.flights,'Voos')+
+      tile(st.neutralized,'Neutralizados')+
+      tile(st.missilesFired,'Mísseis lançados')+
+      tile(st.flaresEffective,'Sinalizadores eficazes')+
+      tile(st.smoothLandings,'Pousos suaves')+
+      tile(st.bestStreak,'Melhor sequência')+
+      tile(p.unlocked+'/'+MISSIONS.length,'Operações liberadas')+
+      tile(gotCount+'/'+ACHIEVEMENTS.length,'Conquistas')+
+      '</div>'+
+      '<p class="ctxLine">Precisão do canhão: '+acc+'% ('+st.cannonHits+'/'+st.shots+')'+
+      ' · Pousos: '+st.landings+'</p>'+
+      '<p class="secLabel">Conquistas <span class="hint">'+gotCount+' de '+ACHIEVEMENTS.length+'</span></p>'+
+      '<div class="achGrid">'+ach+'</div>'+
+      '<p class="secLabel">Pinturas da esquadrilha</p>'+
+      '<div class="paintChips">'+paints+'</div>'+
+      '<p class="secLabel">Últimas missões</p>'+
+      (hist?'<ul class="histList">'+hist+'</ul>'
+        :'<p class="ctxLine">Nenhuma missão registrada ainda. A campanha espera por você, piloto.</p>');
     this.sound.start();if(this.sound.ui)this.sound.ui();
     this.show('pilot');
   }
   pickAircraft(k){
     if(!AIRCRAFT[k])k='kestrel';
     this.settings.aircraft=k;this.save();
-    for(const c of document.querySelectorAll('[data-plane]'))c.setAttribute('aria-pressed',c.dataset.plane===k);
+    // Cards comparativos: nome, papel, descrição, barras e recursos de cada
+    // aeronave, sempre a partir dos dados reais de AIRCRAFT.
+    for(const c of document.querySelectorAll('[data-plane]')){
+      const def=AIRCRAFT[c.dataset.plane];if(!def)continue;
+      c.setAttribute('aria-pressed',c.dataset.plane===k);
+      c.setAttribute('aria-label',def.name+' — '+def.role);
+      c.innerHTML=
+        '<span class="planeName">'+def.name+'</span>'+
+        '<span class="planeRole">'+def.role+'</span>'+
+        '<span class="planeDesc">'+def.blurb+'</span>'+
+        Object.entries(def.stats).map(([n,v])=>
+          '<span class="stat"><span>'+n+'</span><i><b style="width:'+v+'%"></b></i><em>'+v+'</em></span>').join('')+
+        '<span class="planeMeta">'+(def.engines>1?'2 motores':'1 motor')+
+        ' · '+(def.flares||24)+' sinalizadores · 4 mísseis</span>';
+    }
     const d=AIRCRAFT[k];
-    $('planeInfo').textContent=d.blurb;
-    $('planeStats').innerHTML=Object.entries(d.stats).map(([n,v])=>`<div class="stat"><span>${n}</span><i><b style="width:${v}%"></b></i></div>`).join('');
+    $('planeInfo').innerHTML='<b>'+d.name+'</b> pronta no pátio — '+d.blurb;
+    $('planeStats').innerHTML=
+      '<div class="resTile"><b>'+(d.engines>1?'BIMOTOR':'MONOMOTOR')+'</b><span>propulsão</span></div>'+
+      '<div class="resTile"><b>CANHÃO</b><span>com calor · F</span></div>'+
+      '<div class="resTile"><b>4 MÍSSEIS</b><span>trava de 1,15 s</span></div>'+
+      '<div class="resTile"><b>'+(d.flares||24)+' SINALIZ.</b><span>contramedidas · J</span></div>';
     this.flight=new Flight(d,this.world,this.settings);this.input.setThrottle(0);
   }
   openPanel(n){this.show(n);}
@@ -715,23 +877,52 @@ class Game{
       this.progress.stats.flaresEffective+=sum.flaresEffective;
       this.saveProgress();this.renderPaints();this.renderPilotLine();
     }
+    // Segunda chamada (idempotente) reaproveita nota/conquistas já registradas
+    // desta mesma missão (chave evita vazar recompensa de outra operação).
+    const resKey=c.mission.id+'|'+sum.score+'|'+Math.round(sum.time*10);
+    if(res.grade||res.newAchievements.length||res.unlockedPaint)
+      this._lastResult={key:resKey,res};
+    else if(this._lastResult&&this._lastResult.key===resKey)res=this._lastResult.res;
     $('resultTitle').textContent=win?'MISSÃO CUMPRIDA':'MISSÃO FALHOU';
-    $('resultTitle').style.color=win?'var(--ok)':'#ff6257';
+    $('resultTitle').style.color=win?'var(--ok)':'var(--danger)';
     const acc=Math.round(sum.accuracy*100);
-    const secLines=(sum.secondary||[]).map(x=>
-      `${x.state==='done'?'✅':'▫️'} ${x.label}`).join('<br>');
-    const achLines=res.newAchievements.map(a=>`🏅 Conquista: <b>${a.name}</b>`).join('<br>');
+    const tempo=Math.floor(sum.time/60)+':'+String(Math.floor(sum.time%60)).padStart(2,'0');
+    const r=rankOf(this.progress.totalScore);
+    const secItems=(sum.secondary||[]).map(x=>
+      '<li class="'+(x.state==='done'?'done':'pending')+'">'+x.label+'</li>').join('');
+    const achLines=res.newAchievements.map(a=>
+      '<li class="done">🏅 Conquista nova: <b>'+a.name+'</b> — '+a.desc+'</li>').join('');
+    const tile=(v,label,hero)=>'<div class="metric'+(hero?' hero':'')+'"><b>'+v+'</b><span>'+label+'</span></div>';
     $('resultBody').innerHTML=
-      `${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}`+
-      (win?` · <b>Nota ${res.grade}</b>`:'')+`<br>`+
-      `${sum.reason||''}<br>`+
-      `Pontos: <b>${sum.score}</b> · Neutralizados: ${sum.kills+(sum.neutralized||0)}/${c.mission.kills} (abates: ${sum.kills})<br>`+
-      `Precisão do canhão: ${acc}% (${sum.cannonHits}/${sum.shots}) · Mísseis lançados: ${sum.missiles}<br>`+
-      `Integridade mínima: ${Math.round(sum.integrity*100)}% · Melhor sequência: ${sum.bestStreak}<br>`+
-      `Tempo: ${Math.floor(sum.time/60)}:${String(Math.floor(sum.time%60)).padStart(2,'0')}<br>`+
-      (secLines?`<br><b>Objetivos secundários</b><br>${secLines}<br>`:'')+
-      (achLines?`<br>${achLines}<br>`:'')+
-      (res.unlockedPaint?`<br>🎨 Nova pintura desbloqueada: <b>${res.unlockedPaint.name}</b>`:'');
+      '<div class="gradeRow">'+
+      '<div class="gradeTile'+(win?'':' fail')+'"><span class="gLetter">'+(win?(res.grade||'—'):'✕')+'</span>'+
+      '<span class="gLabel">'+(win?'NOTA FINAL':'SEM NOTA')+'</span></div>'+
+      '<div class="gradeSide">'+
+      '<span><b>'+c.mission.name+'</b> · '+COMBAT_DIFF[c.difficulty].label+
+      (win?' · <b>Nota '+res.grade+'</b>':'')+'</span>'+
+      (sum.reason?'<span>'+sum.reason+'</span>':'')+
+      '<span>Patente <b>'+r.name+'</b> · '+this.progress.totalScore+' pts'+
+      (r.next?' · faltam '+r.toNext+' para '+r.next:' · patente máxima')+'</span>'+
+      '<span class="rankBar"><b style="width:'+Math.round(r.frac*100)+'%"></b></span>'+
+      '</div></div>'+
+      '<div class="metricGrid">'+
+      tile(sum.score,'Pontuação',true)+
+      tile((sum.kills+(sum.neutralized||0))+'/'+c.mission.kills,'Neutralizados')+
+      tile(sum.kills,'Abates')+
+      tile(acc+'%','Precisão do canhão')+
+      tile(tempo,'Tempo de missão')+
+      tile(Math.round(sum.integrity*100)+'%','Integridade mínima')+
+      tile(sum.bestStreak,'Melhor sequência')+
+      tile(sum.missiles,'Mísseis lançados')+
+      '</div>'+
+      '<p class="ctxLine">Precisão do canhão: '+acc+'% ('+sum.cannonHits+'/'+sum.shots+')'+
+      ' · Sinalizadores eficazes: '+(sum.flaresEffective||0)+'</p>'+
+      (secItems?'<div class="secBlock" style="margin-top:11px"><h3>Objetivos secundários · '+
+        sum.secondaryDone+'/'+sum.secondaryTotal+'</h3><ul>'+secItems+'</ul></div>':'')+
+      (achLines||res.unlockedPaint
+        ?'<div class="secBlock amber" style="margin-top:10px"><h3>Recompensas</h3><ul>'+achLines+
+          (res.unlockedPaint?'<li class="done">🎨 Nova pintura desbloqueada: <b>'+
+            res.unlockedPaint.name+'</b></li>':'')+'</ul></div>':'');
     $('btnNextMission').hidden=!win||idx>=MISSIONS.length-1;
     this.show('result');
   }
@@ -740,7 +931,11 @@ class Game{
     if(v==='off'||!navigator.vibrate)return;
     try{navigator.vibrate(v==='strong'?ms*2:ms);}catch(_){}
   }
-  toast(msg,secs=3){const t=$('toast');t.textContent=msg;t.classList.add('show');this.toastTimer=secs;}
+  toast(msg,secs=3){
+    const t=$('toast');t.textContent=msg;
+    t.classList.remove('show');void t.offsetWidth;t.classList.add('show');
+    this.toastTimer=secs;
+  }
   // ---------- simulation ----------
   warnings(f){
     const g=this.world.height(f.pos[0],f.pos[2]),agl=f.pos[1]-Math.max(0,g);
