@@ -855,7 +855,7 @@ shared.game.settings.difficulty = 'normal';
     game.settings.difficulty = diff;
     game.pickAircraft(diff === 'hard' ? 'kestrel' : 'vanta');
     game.progress.unlocked = 6;
-    game.startMission('ceu');
+    game.startMission('waves');
     game.input.setThrottle(0.95);
     frames(game, 1800); // 30 s de combate por dificuldade
     check(`soak 30s finite (${diff})`, finite3(game.flight.pos) && !game.dead);
@@ -866,6 +866,29 @@ shared.game.settings.difficulty = 'normal';
     game.toMenu();
   }
   game.settings.difficulty = 'normal';
+}
+
+// ------------------------------------------------- Operação Final: auditorias
+{
+  const { game } = shared;
+  game.pickAircraft('vanta');
+  game.progress.unlocked = 6;
+  game.startMission('waves');
+  const c = game.combat, f = game.flight;
+  // Radar circular clamp preserves bearing beyond range.
+  const e = c.enemies[0];
+  e.flight.pos = [f.pos[0] + 30000, f.pos[1], f.pos[2] - 30000];
+  const contact = c.radarContacts(f, 12000).find(x => x.enemy === e);
+  check('radar contact on scope edge', Math.abs(Math.hypot(contact.x, contact.y) - 1) < 1e-6,
+    JSON.stringify(contact));
+  check('radar bearing preserved', Math.sign(contact.x) === 1 && contact.y < 0);
+  // Twin with one dead engine does not auto-retreat.
+  const twin = c.spawnEnemy('vanta', [f.pos[0], f.pos[1], f.pos[2] - 3000], 0, 230, 'cacador');
+  twin.flight.health.engineL = 0.05; twin.flight.health.engineR = 1;
+  twin.integrity = 0.9;
+  c.aiDecide(twin, f, 0.1);
+  check('twin one engine keeps fighting', twin.state !== 'retreat', twin.state);
+  game.toMenu();
 }
 
 // ------------------------------------------------------------------- pt-BR

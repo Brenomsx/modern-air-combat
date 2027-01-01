@@ -1150,7 +1150,7 @@ class Game{
     if(V.len(V.sub(eye,[0,0,0]))<Qy.view){R.draw(W.base,world);
       const along=Math.max(1,f.pos[2]-(WORLD.runway.len/2-380));
       W.updatePapi(Math.atan2(f.pos[1]-WORLD.fieldY-f.def.gearHeight,along)/DEG);R.draw(W.papi,world);}
-    R.draw(W.town,world);
+    if(Math.hypot(eye[0]+5200,eye[2]-2600)<30000)R.draw(W.town,world);
     if(W.sites)R.draw(W.sites,world); // Operação Final landmarks
     const model=this.model();
     // planar shadow on level ground

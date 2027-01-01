@@ -355,7 +355,9 @@ class CombatSystem{
   launchMissile(owner,flight,target){
     const m=this.missiles.find(x=>!x.active);
     if(!m||!target)return false;
-    const side=this.missilesFired%2?1:-1;
+    this._launchSide=this._launchSide||{};
+    this._launchSide[owner]=(this._launchSide[owner]||0)+1;
+    const side=this._launchSide[owner]%2?1:-1;
     m.active=true;m.owner=owner;m.target=target;m.lost=0;m.life=20;m.trail=0;m.decoyed=false;
     m.pos=V.add(flight.pos,Q.rot(flight.q,[side*2.4,-0.7,0.5]));
     m.vel=V.add(flight.vel,Q.rot(flight.q,[side*6,-4,-55]));
@@ -443,7 +445,8 @@ class CombatSystem{
     const missileInbound=this.missiles.some(m=>m.active&&m.owner==='player'&&m.target===e);
     if(e.dead){e.state='dead';return;}
     const role=ENEMY_ROLES[e.role]||ENEMY_ROLES.cacador;
-    if(e.integrity<role.retreatAt||f.health.engine<=0.12||f.health.body<0.3){e.state='retreat';}
+    const engMean=(f.isTwin&&f.isTwin())?(f.health.engineL+f.health.engineR)/2:f.health.engine;
+    if(e.integrity<role.retreatAt||engMean<=0.12||f.health.body<0.3){e.state='retreat';}
     else if(this.shouldEvade(e,missileInbound||playerAiming||e.hitFlash>0,diff,dt)){
       if(e.state!=='evade'){
         // Break toward the threat geometry, not at random: turn into the
@@ -497,7 +500,7 @@ class CombatSystem{
         // direction (scissors) so a tracking solution never settles.
         const flip=Math.sin(this.time*2.6+e.seed)>0?1:-1;
         const side=Q.rot(f.q,[e.evadeDir*flip,0,0]);
-        aim=V.add(f.pos,V.add(V.mul(side,2400),[0,(e.seed%2?520:-380),0]));
+        aim=V.add(f.pos,V.add(V.mul(side,2400),[0,(Math.floor(e.seed)%2?520:-380),0]));
       }
       input.throttle=1;input.boost=true;
     }else{
@@ -829,6 +832,8 @@ class CombatSystem{
         // Drain enemy flight events (detach etc.) for the game shell.
         for(const ev of e.flight.events.splice(0))
           this.emit('enemyEvent',{enemy:e,event:ev});
+        if(!e.dead&&e.lastHitBy==='player'&&e.flight.fireLevel&&e.flight.fireLevel()>0.05)
+          e.lastHitAt=this.time; // burning from your hits: credit stays yours
         if(!e.dead&&e.flight.crashed)this.killEnemy(e,e.lastHitBy);
         if(e.dead){
           e.removeTimer-=PHYS.dt;
@@ -891,8 +896,10 @@ class CombatSystem{
       const dx=en.flight.pos[0]-player.pos[0],dz=en.flight.pos[2]-player.pos[2];
       const dist=Math.hypot(dx,dz);
       // Rotate world offset into heading-up frame (forward = -y on scope).
-      const rx=dx*cos-dz*sin,rz=dx*sin+dz*cos;
-      return {enemy:en,x:clamp(rx/range,-1,1),y:clamp(rz/range,-1,1),
+      let rx=(dx*cos-dz*sin)/range,rz=(dx*sin+dz*cos)/range;
+      const rl=Math.hypot(rx,rz);
+      if(rl>1){rx/=rl;rz/=rl;} // circular clamp: bearing preserved
+      return {enemy:en,x:rx,y:rz,
         dist,altDiff:en.flight.pos[1]-player.pos[1],
         locked:this.lockTarget===en&&this.lockState==='locked',
         selected:this.selected===en};
