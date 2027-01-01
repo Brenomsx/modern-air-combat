@@ -302,16 +302,26 @@ class Game{
   }
   // ---------- UI ----------
   show(name){
-    for(const id of ['menu','settings','controls','pause','crash','result','briefing','pilot'])$(id).hidden=id!==name;
+    for(const id of ['menu','settings','controls','pause','crash','result','briefing','pilot']){
+      const el=$(id);if(el)el.hidden=id!==name;
+    }
+    // Views live inside the menu: re-apply the current one so returning
+    // from a panel (or toMenu/setMode) always lands on the right area.
+    // A free/missions view that disagrees with settings.mode follows the
+    // mode; the aircraft view keeps whatever mode was current.
+    if(name==='menu'){
+      const want=this.settings.mode==='mission'?'missions':'free';
+      this.setView(this.menuView==='aircraft'?'aircraft':want);
+    }
     const flying=this.state==='flying';
-    $('flightui').hidden=!flying;
+    const flightui=$('flightui');if(flightui)flightui.hidden=!flying;
     const useTouch=flying&&this.settings.touch;
-    $('touch').hidden=!useTouch;
+    const touch=$('touch');if(touch)touch.hidden=!useTouch;
     // Hide redundant top CAM/GEAR/SPD BRK when the thumb cluster is active
     document.body.classList.toggle('touch-controls',!!useTouch);
   }
   bindUI(){
-    const click=(id,fn)=>$(id).addEventListener('click',e=>{fn();e.currentTarget.blur();});
+    const click=(id,fn)=>{const el=$(id);if(el)el.addEventListener('click',e=>{fn();e.currentTarget.blur();});};
     click('btnPlay',()=>this.startFlight('runway'));
     click('btnAir',()=>this.startFlight('air'));
     click('btnSettings',()=>this.openPanel('settings'));
@@ -325,14 +335,19 @@ class Game{
     click('btnMain',()=>this.toMenu());
     click('btnCrashMain',()=>this.toMenu());
     click('btnFault',()=>{this.resume();this.flight.randomFault();});
-    click('btnSettings2',()=>this.openPanel('settings'));
-    click('btnControls2',()=>this.openPanel('controls'));
-    click('btnModeFree',()=>this.setMode('free'));
-    click('btnModeMission',()=>this.setMode('mission'));
+    // Menu navigation: one column of options, contextual area per view.
+    for(const b of document.querySelectorAll('[data-view]'))
+      b.addEventListener('click',e=>{this.setView(b.dataset.view);e.currentTarget.blur();});
     click('btnMission',()=>this.openBriefing(this.settings.mission));
     click('btnBriefGo',()=>this.startMission(this.settings.mission));
+    click('btnBriefDetails',()=>{
+      const d=$('briefDetails'),btn=$('btnBriefDetails');
+      if(!d||!btn)return;
+      d.hidden=!d.hidden;
+      btn.textContent=d.hidden?'DETALHES':'OCULTAR';
+      btn.setAttribute('aria-expanded',String(!d.hidden));
+    });
     click('btnPilot',()=>this.openPilot());
-    click('btnPilot2',()=>this.openPilot());
     click('btnTutorial',()=>this.startTutorial());
     click('btnRetryMission',()=>this.startMission(this.settings.mission));
     click('btnNextMission',()=>{
@@ -341,7 +356,8 @@ class Game{
       this.settings.mission=next.id;this.save();this.startMission(next.id);});
     click('btnResultFree',()=>{this.setMode('free');this.startFlight('air');});
     click('btnResultMain',()=>this.toMenu());
-    $('selDifficulty').addEventListener('change',e=>{
+    const selDiff=$('selDifficulty');
+    if(selDiff)selDiff.addEventListener('change',e=>{
       this.settings.difficulty=e.target.value;this.save();this.renderMissionList();});
     this.setMode(this.settings.mode||'free');
     // Top-bar + desktop actions. Use pointerdown so mobile taps are reliable.
@@ -378,40 +394,62 @@ class Game{
       });
     }
   }
-  setMode(mode){
-    this.settings.mode=mode==='mission'?'mission':'free';this.save();
-    $('btnModeFree').setAttribute('aria-pressed',this.settings.mode==='free');
-    $('btnModeMission').setAttribute('aria-pressed',this.settings.mode==='mission');
-    $('freeBox').hidden=this.settings.mode!=='free';
-    $('missionBox').hidden=this.settings.mode!=='mission';
-    if(this.settings.mode==='mission')this.renderMissionList();
+  // Menu views: free / missions / aircraft. Free and missions also set
+  // settings.mode; aircraft only changes the contextual area and keeps
+  // the current mode, so DECOLAR etc. still know what was chosen before.
+  setView(view){
+    if(view!=='missions'&&view!=='aircraft')view='free';
+    this.menuView=view;
+    if(view==='free')this.settings.mode='free';
+    else if(view==='missions')this.settings.mode='mission';
+    this.save();
+    const areas={free:'viewFree',missions:'viewMissions',aircraft:'viewAircraft'};
+    for(const k of Object.keys(areas)){
+      const el=$(areas[k]);if(el)el.hidden=k!==view;
+    }
+    for(const b of document.querySelectorAll('[data-view]')){
+      const on=b.dataset.view===view;
+      b.setAttribute('aria-pressed',String(on));
+      if(b.classList)b.classList.toggle('active',on);
+    }
+    if(view==='missions')this.renderMissionList();
   }
+  // Internal callers (toMenu, result screen) still speak in modes.
+  setMode(mode){this.setView(mode==='mission'?'missions':'free');}
   renderMissionList(){
-    const list=$('missionList');list.innerHTML='';
+    const list=$('missionList');if(!list)return;
+    list.innerHTML='';
     MISSIONS.forEach((m,i)=>{
       const b=document.createElement('button');
       const locked=i>=this.progress.unlocked;
       const best=this.progress.best[m.id];
       const grade=this.progress.grades[m.id];
-      b.innerHTML=`<b>${m.name}</b><span>${locked?'🔒 Complete a anterior':
-        (best?'Recorde: '+best+' pts':'Objetivo: neutralizar '+m.kills)+(grade?' · Nota '+grade:'')}</span>`;
+      // One lean line per mission (name already carries its number);
+      // grade/record — or just the padlock — sits at the right edge.
+      const meta=locked?'🔒':grade?'Nota '+grade+(best?' · '+best+' pts':''):
+        best?best+' pts':'';
+      b.innerHTML=`<span class="m-name">${m.name}</span>`+
+        (meta?`<span class="m-meta">${meta}</span>`:'');
       b.disabled=locked;
-      b.setAttribute('aria-pressed',this.settings.mission===m.id);
+      b.setAttribute('aria-pressed',String(this.settings.mission===m.id));
+      if(b.classList)b.classList.toggle('active',this.settings.mission===m.id);
+      b.setAttribute('aria-label',m.name+(locked?' — bloqueada, complete a anterior':''));
       b.addEventListener('click',e=>{this.settings.mission=m.id;this.save();this.renderMissionList();e.currentTarget.blur();});
       list.appendChild(b);
     });
-    $('selDifficulty').value=this.settings.difficulty||'normal';
+    const selDiff=$('selDifficulty');
+    if(selDiff)selDiff.value=this.settings.difficulty||'normal';
     const m=MISSIONS.find(x=>x.id===this.settings.mission)||MISSIONS[0];
-    $('missionInfo').textContent=m.briefing||m.desc;
+    const info=$('missionInfo');
+    // Short description only — the full briefing lives on its own screen.
+    if(info)info.textContent=((m.desc||'').split('. ')[0]||'').replace(/\.*$/,'')+'.';
     this.renderPilotLine();
   }
   saveProgress(){try{localStorage.setItem('mac-progress-v1',JSON.stringify(this.progress));}catch(_){}}
   renderPilotLine(){
     const el=$('pilotLine');if(!el)return;
     const r=rankOf(this.progress.totalScore);
-    el.textContent='Patente: '+r.name+' · '+this.progress.totalScore+' pts'+
-      (r.next?' · faltam '+r.toNext+' para '+r.next:'')+
-      ' · Abates: '+this.progress.stats.kills;
+    el.textContent=r.name+' · '+this.progress.totalScore+' pts';
   }
   renderPaints(){
     const sel=$('selPaint');if(!sel)return;
@@ -434,19 +472,27 @@ class Game{
     const sec=(m.secondary||[]).map(x=>'• '+x.label).join('<br>');
     const roles=[...new Set((m.roles||[]).flat())]
       .map(r=>ENEMY_ROLES[r]?ENEMY_ROLES[r].label:r).join(', ');
+    const title=$('briefingTitle');if(title)title.textContent=m.name;
+    // Cinematic briefing: short description + essential objective up
+    // front; everything else waits behind DETALHES (btnBriefDetails).
     $('briefingBody').innerHTML=
-      `<b>${m.name}</b> · Dificuldade ${diff.label}<br>${m.briefing}<br><br>`+
-      `<b>Objetivo principal:</b> neutralizar ${m.kills} hostis`+
+      `<div class="brief-desc">${m.desc||m.briefing}</div>`+
+      `<div class="brief-objective">Objetivo: neutralizar ${m.kills} hostis`+
       (m.type==='patrol'?' e passar pelos '+m.waypoints+' pontos de patrulha':'')+
-      ` em ${m.waves} onda${m.waves>1?'s':''}`+
-      (m.time?` · tempo limite ${Math.floor(m.time/60)} min`:' · sem tempo limite')+`<br>`+
-      `<b>Objetivos secundários</b> (melhoram a nota):<br>${sec}<br>`+
-      `<b>Hostis esperados:</b> ${roles}<br>`+
-      `<b>Derrota:</b> ${m.time?'tempo esgotado ou ':' '}aeronave perdida.<br>`+
-      `<b>Recursos:</b> canhão com calor, 4 mísseis (reposição a cada 45 s), `+
-      `${this.def().flares||24} sinalizadores (J). Trava do míssil: 1,15 s no cone.`+
-      (this.progress.best[m.id]?`<br><b>Seu recorde:</b> ${this.progress.best[m.id]} pts`+
-        (this.progress.grades[m.id]?' · Nota '+this.progress.grades[m.id]:''):'');
+      (m.time?' · '+Math.floor(m.time/60)+' min':'')+`</div>`+
+      `<div id="briefDetails" class="brief-details" hidden>`+
+      `<div>Dificuldade ${diff.label} · ${m.waves} onda${m.waves>1?'s':''}`+
+      (m.time?` · tempo limite ${Math.floor(m.time/60)} min`:' · sem tempo limite')+`</div>`+
+      `<div><b>Objetivos secundários</b> (melhoram a nota):<br>${sec}</div>`+
+      `<div><b>Hostis esperados:</b> ${roles}</div>`+
+      `<div><b>Derrota:</b> ${m.time?'tempo esgotado ou ':' '}aeronave perdida.</div>`+
+      `<div><b>Recursos:</b> canhão com calor, 4 mísseis (reposição a cada 45 s), `+
+      `${this.def().flares||24} sinalizadores (J). Trava do míssil: 1,15 s no cone.</div>`+
+      (this.progress.best[m.id]?`<div><b>Seu recorde:</b> ${this.progress.best[m.id]} pts`+
+        (this.progress.grades[m.id]?' · Nota '+this.progress.grades[m.id]:'')+'</div>':'')+
+      `</div>`;
+    const detailsBtn=$('btnBriefDetails');
+    if(detailsBtn){detailsBtn.textContent='DETALHES';detailsBtn.setAttribute('aria-expanded','false');}
     this.sound.start();if(this.sound.ui)this.sound.ui();
     this.show('briefing');
   }
@@ -456,33 +502,37 @@ class Game{
     const mins=Math.round(st.flightSeconds/60);
     const ach=ACHIEVEMENTS.map(a=>{
       const got=!!p.achievements[a.id];
-      return `${got?'🏅':'▫️'} <b>${a.name}</b> — ${a.desc}`;
-    }).join('<br>');
-    const hist=p.history.slice(-8).reverse().map(h=>{
+      return `<div class="pilot-ach${got?' got':''}">${got?'🏅':'▫️'} ${a.name}`+
+        (got?'':` <span>— ${a.desc}</span>`)+'</div>';
+    }).join('');
+    const hist=p.history.slice(-5).reverse().map(h=>{
       const m=MISSIONS.find(x=>x.id===h.mission);
-      return `${h.win?'✅':'❌'} ${m?m.name:h.mission} · ${h.score} pts`+
-        (h.grade?' · Nota '+h.grade:'')+` · ${h.kills} abates`;
-    }).join('<br>')||'Nenhuma missão registrada ainda.';
+      return `<div>${h.win?'✅':'❌'} ${m?m.name:h.mission} · ${h.score} pts`+
+        (h.grade?' · Nota '+h.grade:'')+` · ${h.kills} abates</div>`;
+    }).join('')||'<div>Nenhuma missão registrada ainda.</div>';
     $('pilotBody').innerHTML=
-      `<b>Patente:</b> ${r.name} · ${p.totalScore} pts`+
-      (r.next?` (faltam ${r.toNext} para ${r.next})`:'')+`<br>`+
-      `<b>Voos:</b> ${st.flights} · <b>Tempo de voo:</b> ${mins} min · `+
-      `<b>Missões:</b> ${st.missionsWon}/${st.missionsFlown} vencidas<br>`+
-      `<b>Abates:</b> ${st.kills} · <b>Neutralizados:</b> ${st.neutralized} · `+
-      `<b>Precisão do canhão:</b> ${acc}% (${st.cannonHits}/${st.shots})<br>`+
-      `<b>Mísseis lançados:</b> ${st.missilesFired} · <b>Sinalizadores eficazes:</b> ${st.flaresEffective} · `+
-      `<b>Pousos suaves:</b> ${st.smoothLandings}<br><br>`+
-      `<b>Conquistas</b><br>${ach}<br><br><b>Últimas missões</b><br>${hist}`;
+      `<div class="pilot-rank">Patente <b>${r.name}</b></div>`+
+      `<div class="pilot-line">${p.totalScore} pts`+
+      (r.next?` · faltam ${r.toNext} para ${r.next}`:'')+`</div>`+
+      `<div class="pilot-line">Abates ${st.kills} · Missões ${st.missionsWon}/${st.missionsFlown}`+
+      ` · Precisão do canhão ${acc}%</div>`+
+      `<div class="pilot-line">Tempo de voo ${mins} min · Pousos suaves ${st.smoothLandings}</div>`+
+      `<div class="pilot-head">Conquistas</div>${ach}`+
+      `<div class="pilot-head">Últimas missões</div>${hist}`;
     this.sound.start();if(this.sound.ui)this.sound.ui();
     this.show('pilot');
   }
   pickAircraft(k){
     if(!AIRCRAFT[k])k='kestrel';
     this.settings.aircraft=k;this.save();
-    for(const c of document.querySelectorAll('[data-plane]'))c.setAttribute('aria-pressed',c.dataset.plane===k);
+    for(const c of document.querySelectorAll('[data-plane]')){
+      c.setAttribute('aria-pressed',String(c.dataset.plane===k));
+      if(c.classList)c.classList.toggle('active',c.dataset.plane===k);
+    }
     const d=AIRCRAFT[k];
-    $('planeInfo').textContent=d.blurb;
-    $('planeStats').innerHTML=Object.entries(d.stats).map(([n,v])=>`<div class="stat"><span>${n}</span><i><b style="width:${v}%"></b></i></div>`).join('');
+    const info=$('planeInfo');if(info)info.textContent=d.blurb;
+    const stats=$('planeStats');
+    if(stats)stats.innerHTML=Object.entries(d.stats).map(([n,v])=>`<div class="stat"><span>${n}</span><i><b style="width:${v}%"></b></i></div>`).join('');
     this.flight=new Flight(d,this.world,this.settings);this.input.setThrottle(0);
   }
   openPanel(n){this.show(n);}
@@ -550,13 +600,17 @@ class Game{
     if(document.activeElement)document.activeElement.blur();
   }
   renderMission(){
+    const el=$('mission');if(!el)return;
     if(this.combat.mission){
-      $('mission').textContent=this.combat.mission.name+'\n'+this.combat.objectiveText()+
+      // Same short two-line form simulate() refreshes per frame; keep
+      // the change cache in sync so it does not rewrite the same text.
+      this._missionText=this.combat.mission.name+'\n'+this.combat.objectiveText()+
         ' · '+this.combat.score+' pts';
+      el.textContent=this._missionText;
       return;
     }
     const next=this.objectives.find(o=>!o.done);
-    $('mission').textContent=next?`${this.objectives.filter(o=>o.done).length+1}/${this.objectives.length}  ${next.t}`:'Objetivos concluídos. Voo livre.';
+    el.textContent=next?next.t:'Objetivos concluídos. Voo livre.';
   }
   recordFreeSortie(tutorialDone){
     if(this._sortieRecorded)return;
@@ -715,23 +769,28 @@ class Game{
       this.progress.stats.flaresEffective+=sum.flaresEffective;
       this.saveProgress();this.renderPaints();this.renderPilotLine();
     }
-    $('resultTitle').textContent=win?'MISSÃO CUMPRIDA':'MISSÃO FALHOU';
-    $('resultTitle').style.color=win?'var(--ok)':'#ff6257';
+    const title=$('resultTitle');
+    if(title){
+      title.textContent=win?'MISSÃO CUMPRIDA':'MISSÃO FALHOU';
+      if(title.classList){title.classList.toggle('win',win);title.classList.toggle('lose',!win);}
+    }
     const acc=Math.round(sum.accuracy*100);
+    const grade=win?(res.grade||this.progress.grades[c.mission.id]||''):'';
     const secLines=(sum.secondary||[]).map(x=>
-      `${x.state==='done'?'✅':'▫️'} ${x.label}`).join('<br>');
-    const achLines=res.newAchievements.map(a=>`🏅 Conquista: <b>${a.name}</b>`).join('<br>');
+      `<div>${x.state==='done'?'✅':'▫️'} ${x.label}</div>`).join('');
+    const rewards=res.newAchievements.map(a=>`🏅 ${a.name}`)
+      .concat(res.unlockedPaint?[`🎨 Pintura: ${res.unlockedPaint.name}`]:[]).join(' · ');
     $('resultBody').innerHTML=
-      `${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}`+
-      (win?` · <b>Nota ${res.grade}</b>`:'')+`<br>`+
-      `${sum.reason||''}<br>`+
-      `Pontos: <b>${sum.score}</b> · Neutralizados: ${sum.kills+(sum.neutralized||0)}/${c.mission.kills} (abates: ${sum.kills})<br>`+
-      `Precisão do canhão: ${acc}% (${sum.cannonHits}/${sum.shots}) · Mísseis lançados: ${sum.missiles}<br>`+
-      `Integridade mínima: ${Math.round(sum.integrity*100)}% · Melhor sequência: ${sum.bestStreak}<br>`+
-      `Tempo: ${Math.floor(sum.time/60)}:${String(Math.floor(sum.time%60)).padStart(2,'0')}<br>`+
-      (secLines?`<br><b>Objetivos secundários</b><br>${secLines}<br>`:'')+
-      (achLines?`<br>${achLines}<br>`:'')+
-      (res.unlockedPaint?`<br>🎨 Nova pintura desbloqueada: <b>${res.unlockedPaint.name}</b>`:'');
+      `<div class="result-mission">${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}</div>`+
+      (grade?`<div class="result-grade">Nota ${grade}</div>`:'')+
+      (sum.reason?`<div class="result-reason">${sum.reason}</div>`:'')+
+      `<div class="result-stats">Abates ${sum.kills} · `+
+      `Precisão do canhão: ${acc}% (${sum.cannonHits}/${sum.shots}) · `+
+      `Tempo ${Math.floor(sum.time/60)}:${String(Math.floor(sum.time%60)).padStart(2,'0')}</div>`+
+      `<div class="result-score">Pontos: <b>${sum.score}</b>`+
+      ` · Neutralizados ${sum.kills+(sum.neutralized||0)}/${c.mission.kills}</div>`+
+      (rewards?`<div class="result-rewards">${rewards}</div>`:'')+
+      (secLines?`<div class="result-secondary"><div>Objetivos secundários</div>${secLines}</div>`:'');
     $('btnNextMission').hidden=!win||idx>=MISSIONS.length-1;
     this.show('result');
   }

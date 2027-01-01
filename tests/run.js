@@ -909,6 +909,42 @@ shared.game.settings.difficulty = 'normal';
   check('html lang pt-BR', /<html lang="pt-BR">/.test(indexHtml));
 }
 
+
+// ------------------------------------------------- redesign AAA (visual)
+{
+  const ids=[...indexHtml.matchAll(/ id="([^"]+)"/g)].map(m=>m[1]);
+  check('redesign: ids únicos', new Set(ids).size===ids.length);
+  for(const v of ['free','missions','aircraft'])
+    check('redesign: navegação '+v, indexHtml.includes(`data-view="${v}"`));
+  for(const id of ['viewFree','viewMissions','viewAircraft','btnBriefDetails'])
+    check('redesign: #'+id, ids.includes(id));
+  for(const id of ['btnModeFree','btnModeMission','freeBox','missionBox'])
+    check('redesign: sem dashboard #'+id, !ids.includes(id));
+  for(const label of ['VOO LIVRE','MISSÕES','AERONAVES','REGISTRO','CONFIGURAÇÕES'])
+    check('redesign: menu '+label, indexHtml.includes(label));
+  const hudSrc=fs.readFileSync(path.join(ROOT,'js/hud.js'),'utf8');
+  check('redesign: HUD sem rótulo RADAR', !hudSrc.includes("'RADAR'"));
+  check('redesign: HUD sem ASSIST permanente', !hudSrc.includes('ASSIST'));
+  check('redesign: HUD sem silhueta permanente', !hudSrc.includes('_drawDamage'));
+  const {game,sandbox}=shared;
+  game.toMenu();
+  game.setView('missions');
+  eq('redesign: view missões sincroniza modo', game.settings.mode,'mission');
+  check('redesign: viewMissions visível', sandbox.document.getElementById('viewMissions').hidden===false);
+  check('redesign: viewFree oculta', sandbox.document.getElementById('viewFree').hidden===true);
+  game.setView('aircraft');
+  eq('redesign: aeronaves mantém modo', game.settings.mode,'mission');
+  game.setView('free');
+  eq('redesign: view livre sincroniza modo', game.settings.mode,'free');
+  const missions=vm.runInContext('MISSIONS',sandbox);
+  game.openBriefing(missions[missions.length-1].id);
+  const bb=sandbox.document.getElementById('briefingBody').innerHTML;
+  check('redesign: briefing detalhes ocultos', /id="briefDetails"[^>]*hidden/.test(bb));
+  check('redesign: briefing título é a missão',
+    sandbox.document.getElementById('briefingTitle').textContent===missions[missions.length-1].name);
+  game.toMenu();
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');
