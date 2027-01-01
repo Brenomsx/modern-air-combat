@@ -6,212 +6,779 @@
 <meta name="description" content="Modern Air Combat: simulador 3D de caça. Decole, voe sobre a ilha, alterne entre câmeras de cockpit, perseguição e cinema, combata em missões e pouse. HUD, instrumentos, danos modulares, som sintetizado e controles touch e de teclado.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
-:root{--bg:#070b10;--panel:rgba(9,14,20,.86);--line:rgba(140,180,210,.2);--text:#e6eef5;--dim:#8ea3b4;--accent:#ffb02e;--ok:#5fe39a;
---sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
+/* =====================================================================
+   MODERN AIR COMBAT — Operação Interface
+   Design system de aviônicos: painéis escuros translúcidos com canto
+   chanfrado, ciano = normal/sistema, âmbar = ação/seleção,
+   verde = ok, vermelho = perigo. Zero dependências, fontes do sistema.
+   ===================================================================== */
+:root{
+  --bg:#05090f;
+  --ink:#e9f4fb; --dim:#9db4c6; --faint:#647c90;
+  --cyan:#3fd6f2; --cyan2:#94f1ff; --cyanDim:rgba(63,214,242,.14);
+  --amber:#ffb02e; --amber2:#ffd27a; --amberDim:rgba(255,176,46,.14);
+  --ok:#4fe39a; --danger:#ff5a4e; --dangerDim:rgba(255,90,78,.14);
+  --line:rgba(110,190,225,.20); --line2:rgba(110,190,225,.42);
+  --glass:linear-gradient(165deg,rgba(14,26,39,.93),rgba(5,10,16,.90));
+  --glassSoft:linear-gradient(165deg,rgba(20,36,52,.82),rgba(9,17,26,.82));
+  --cut:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,0 100%);
+  --cutSm:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,0 100%);
+  --font:"Barlow","Segoe UI",Roboto,system-ui,sans-serif;
+  --cond:"Barlow Condensed","Arial Narrow","Roboto Condensed","Segoe UI",sans-serif;
+  --mono:ui-monospace,"Roboto Mono",Consolas,monospace;
+  --sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);
+  --sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);
+}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:15px/1.45 "Barlow","Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none;overscroll-behavior:none}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
+  font:15px/1.45 var(--font);-webkit-user-select:none;user-select:none;
+  touch-action:none;overscroll-behavior:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 #hud{pointer-events:none}
 [hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit}
-button{cursor:pointer;background:rgba(20,30,42,.8);border:1px solid var(--line);border-radius:3px}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.srOnly{position:absolute!important;width:1px;height:1px;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap}
+::selection{background:var(--amber);color:#171003}
+
+/* ---------- botões: estados completos, alvo de toque >= 48px ---------- */
+button{cursor:pointer;min-height:48px;padding:10px 14px;text-align:center;
+  background:var(--glassSoft);border:1px solid var(--line);clip-path:var(--cutSm);
+  font-weight:600;letter-spacing:.05em;
+  transition:background .15s,border-color .15s,transform .1s,filter .15s,color .15s}
+@media (hover:hover){
+  button:hover:not(:disabled){border-color:var(--line2);filter:brightness(1.25);transform:translateY(-1px)}
+}
+button:active:not(:disabled){transform:scale(.975);filter:brightness(1.35)}
+button:focus-visible,select:focus-visible,input:focus-visible{
+  outline:none;border-color:var(--amber);
+  box-shadow:inset 0 0 0 2px var(--amber),0 0 0 1px rgba(255,176,46,.5)}
+button:disabled{opacity:.38;cursor:default;filter:grayscale(.7)}
+button[aria-pressed="true"]{border-color:var(--amber);color:var(--amber2);
+  background:linear-gradient(165deg,rgba(255,176,46,.20),rgba(60,38,4,.55));
+  box-shadow:inset 0 0 0 1px rgba(255,176,46,.45),inset 3px 0 0 var(--amber)}
+.go{display:block;width:100%;min-height:54px;margin-top:12px;padding:12px 16px;
+  font:800 20px/1.1 var(--cond);letter-spacing:.22em;color:#1c1202;
+  background:linear-gradient(180deg,var(--amber2),var(--amber) 55%,#e8940f);
+  border:1px solid #ffcf7d;clip-path:var(--cutSm);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 8px 22px rgba(255,150,20,.28)}
+.go small{display:block;font:700 10px var(--font);letter-spacing:.24em;color:rgba(28,18,2,.72);margin-top:2px}
+@media (hover:hover){.go:hover:not(:disabled){filter:brightness(1.08)}}
+.row{display:flex;gap:8px;margin-top:8px}.row button{flex:1}
+.stack button{display:block;width:100%;margin-top:8px}
+.ghostDanger{color:#ffb3ab;border-color:rgba(255,90,78,.4)}
+
+/* ---------- telas e painéis ---------- */
+.screen{position:fixed;inset:0;z-index:5;display:flex;overflow:hidden;
+  padding:calc(14px + var(--sat)) calc(18px + var(--sar)) calc(14px + var(--sab)) calc(18px + var(--sal))}
+.panel{position:relative;margin:auto;width:min(440px,100%);max-height:100%;overflow:auto;
+  touch-action:pan-y;overscroll-behavior:contain;padding:20px 22px 18px;
+  background:linear-gradient(90deg,var(--amber),var(--cyan) 70%) top left/100% 3px no-repeat,var(--glass);
+  border:1px solid var(--line2);clip-path:var(--cut);
+  backdrop-filter:blur(10px) saturate(1.25);-webkit-backdrop-filter:blur(10px) saturate(1.25);
+  box-shadow:0 22px 55px rgba(0,0,0,.55);
+  scrollbar-width:thin;scrollbar-color:rgba(63,214,242,.45) transparent}
+.panel::-webkit-scrollbar{width:5px}
+.panel::-webkit-scrollbar-thumb{background:rgba(63,214,242,.4)}
+.panel::-webkit-scrollbar-track{background:transparent}
+.panel.wide{width:min(860px,100%)}
+#menu{pointer-events:none}
+#menu .panel{pointer-events:auto;margin:auto auto auto 0;width:min(520px,100%)}
+.screen.enter .panel{animation:panelIn .34s cubic-bezier(.2,.9,.25,1)}
+.screen.enter .panel>*{animation:riseIn .42s cubic-bezier(.2,.9,.25,1) both}
+.screen.enter .panel>*:nth-child(2){animation-delay:.03s}
+.screen.enter .panel>*:nth-child(3){animation-delay:.06s}
+.screen.enter .panel>*:nth-child(4){animation-delay:.09s}
+.screen.enter .panel>*:nth-child(5){animation-delay:.12s}
+.screen.enter .panel>*:nth-child(6){animation-delay:.15s}
+.screen.enter .panel>*:nth-child(7){animation-delay:.18s}
+.screen.enter .panel>*:nth-child(8){animation-delay:.21s}
+@keyframes panelIn{from{opacity:0;transform:translateY(16px) scale(.995)}to{opacity:1;transform:none}}
+@keyframes riseIn{from{opacity:.25;transform:translateY(7px)}to{opacity:1;transform:none}}
+
+/* ---------- tipografia / cabeçalhos ---------- */
+h1{font:800 40px/.92 var(--cond);letter-spacing:.05em;font-style:italic;text-transform:uppercase}
+h1 em{display:block;color:var(--amber);font-style:italic;
+  text-shadow:0 0 22px rgba(255,176,46,.35)}
+h2{font:800 27px/1.05 var(--cond);letter-spacing:.14em;text-transform:uppercase}
+.eyebrow{display:flex;align-items:center;gap:8px;color:var(--cyan);
+  font:700 10px var(--mono);letter-spacing:.32em;text-transform:uppercase;margin-bottom:5px}
+.eyebrow::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line2),transparent)}
+.eyebrow.danger{color:var(--danger)}
+.tag{color:var(--dim);font-size:11px;letter-spacing:.2em;margin-top:7px;text-transform:uppercase}
+.secLabel{display:flex;align-items:center;gap:9px;margin:16px 0 8px;color:var(--cyan2);
+  font:700 10.5px var(--mono);letter-spacing:.3em;text-transform:uppercase}
+.secLabel::after{content:"";flex:1;height:1px;background:var(--line)}
+.secLabel .hint{color:var(--faint);letter-spacing:.08em;text-transform:none;font-family:var(--font);font-size:11px}
+
+/* ---------- marca / menu principal ---------- */
+.brand{display:flex;align-items:flex-start;gap:13px}
+.brandMark{flex:none;width:52px;height:52px;padding:7px;color:var(--amber);
+  border:1px solid rgba(255,176,46,.5);clip-path:var(--cutSm);
+  background:linear-gradient(160deg,rgba(255,176,46,.16),rgba(255,176,46,.02))}
+.brandMark svg{width:100%;height:100%;display:block}
+.brandText{flex:1;min-width:0}
+.opBadge{flex:none;margin-top:3px;padding:4px 9px;color:var(--cyan2);
+  border:1px solid var(--line2);clip-path:var(--cutSm);background:var(--cyanDim);
+  font:700 9.5px var(--mono);letter-spacing:.22em;text-align:center}
+.opBadge b{display:block;color:var(--amber);font-size:11px;letter-spacing:.18em}
+
+/* cartão do piloto (patente em destaque) */
+.pilotCard{display:flex;align-items:center;gap:13px;margin-top:15px;padding:10px 13px;
+  background:linear-gradient(90deg,rgba(63,214,242,.10),rgba(63,214,242,.02));
+  border:1px solid var(--line);border-left:3px solid var(--cyan);clip-path:var(--cutSm)}
+.pilotCard .chev{flex:none;display:flex;flex-direction:column;gap:2.5px}
+.pilotCard .chev i{display:block;width:21px;height:6px;background:var(--amber);
+  clip-path:polygon(0 100%,50% 0,100% 100%,100% 55%,50% 0,0 55%);opacity:.28}
+.pilotCard .chev i.on{opacity:1;box-shadow:0 0 8px rgba(255,176,46,.55)}
+.pilotCard .pcMain{flex:1;min-width:0}
+.pilotCard .pcLabel{font:700 9px var(--mono);letter-spacing:.3em;color:var(--cyan);text-transform:uppercase}
+.pilotCard .pcRank{font:800 21px/1.05 var(--cond);letter-spacing:.08em;text-transform:uppercase}
+.pilotCard .pcSub{font-size:11.5px;color:var(--dim)}
+.rankBar{height:5px;margin-top:6px;background:rgba(120,170,200,.16);clip-path:var(--cutSm)}
+.rankBar b{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--amber));
+  transition:width .6s cubic-bezier(.2,.9,.25,1)}
+.pilotCard .pcPts{flex:none;text-align:right;font-family:var(--mono)}
+.pilotCard .pcPts b{display:block;font-size:19px;color:var(--amber2)}
+.pilotCard .pcPts span{font-size:9px;letter-spacing:.24em;color:var(--faint)}
+
+/* ---------- seleção de aeronave: cards comparativos ---------- */
+.planes{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.planes button{position:relative;padding:11px 12px 10px;text-align:left;min-height:48px}
+.planes button[aria-pressed="true"]::after{content:"✓ SELECIONADA";position:absolute;top:7px;right:9px;
+  font:700 8.5px var(--mono);letter-spacing:.16em;color:var(--amber)}
+.planeName{display:block;font:800 19px/1.05 var(--cond);letter-spacing:.07em}
+.planeRole{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--cyan);margin-top:1px}
+.planeDesc{display:block;font-size:11.5px;line-height:1.35;color:var(--dim);margin:6px 0 8px;min-height:2.7em}
+.planeMeta{display:block;margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);
+  font:600 10.5px var(--mono);color:var(--dim);letter-spacing:.04em}
+.stat{display:grid;grid-template-columns:76px 1fr 24px;align-items:center;gap:7px;
+  font-size:10px;letter-spacing:.06em;color:var(--dim);text-transform:uppercase;margin-top:3px}
+.stat i{height:5px;background:rgba(120,170,200,.16);clip-path:polygon(0 0,100% 0,calc(100% - 3px) 100%,0 100%)}
+.stat i b{display:block;height:100%;background:linear-gradient(90deg,#1d9dbd,var(--cyan2));
+  transition:width .45s cubic-bezier(.2,.9,.25,1)}
+button[aria-pressed="true"] .stat i b{background:linear-gradient(90deg,#e8940f,var(--amber2))}
+.stat em{font:700 10.5px var(--mono);font-style:normal;color:var(--ink);text-align:right}
+#planeInfo{font-size:12.5px;color:var(--dim);margin-top:10px}
+#planeInfo b{color:var(--ink)}
+.resGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-top:8px}
+.resTile{padding:7px 8px;border:1px solid var(--line);clip-path:var(--cutSm);
+  background:rgba(10,20,30,.55);text-align:center}
+.resTile b{display:block;font:800 16px/1.1 var(--cond);letter-spacing:.05em;color:var(--cyan2)}
+.resTile span{font-size:8.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint)}
+
+/* ---------- pinturas: chips com amostra ---------- */
+.paintChips{display:flex;flex-wrap:wrap;gap:7px}
+.paintChip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:7px 11px 7px 8px;
+  font-size:12px;letter-spacing:.02em}
+.paintChip .sw{flex:none;width:22px;height:22px;border:1px solid rgba(255,255,255,.35);
+  clip-path:polygon(0 0,calc(100% - 6px) 0,100% 6px,100% 100%,0 100%)}
+.paintChip.locked{color:var(--faint)}
+.paintChip.locked .sw{filter:grayscale(.85) brightness(.6)}
+.paintChip .lock{font-size:11px}
+
+/* ---------- abas de modo / dificuldade segmentada ---------- */
+.seg{display:flex;gap:0;border:1px solid var(--line2);clip-path:var(--cutSm);
+  background:rgba(6,12,19,.7);padding:3px}
+.seg button{flex:1;border-color:transparent;background:transparent;clip-path:var(--cutSm);
+  font:800 16px var(--cond);letter-spacing:.2em;color:var(--dim);min-height:46px;padding:8px 6px}
+.seg button small{display:block;font:600 9px var(--font);letter-spacing:.18em;color:var(--faint)}
+.seg button[aria-pressed="true"]{color:#1c1202;background:linear-gradient(180deg,var(--amber2),var(--amber));
+  box-shadow:none}
+.seg button[aria-pressed="true"] small{color:rgba(28,18,2,.7)}
+.seg.small button{font-size:14px;min-height:44px;letter-spacing:.14em}
+
+/* ---------- missões: cards da campanha ---------- */
+#missionList{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.missionCard{position:relative;display:flex;gap:11px;align-items:flex-start;text-align:left;
+  padding:11px 12px;min-height:48px}
+.mNum{flex:none;font:800 30px/1 var(--cond);color:transparent;
+  -webkit-text-stroke:1.3px var(--cyan);letter-spacing:.02em;padding-top:1px}
+.missionCard[aria-pressed="true"] .mNum{-webkit-text-stroke-color:var(--amber);color:rgba(255,176,46,.16)}
+.missionCard:disabled .mNum{-webkit-text-stroke-color:var(--faint)}
+.mMain{flex:1;min-width:0}
+.mName{display:block;font:800 16.5px/1.1 var(--cond);letter-spacing:.09em;text-transform:uppercase}
+.mObj{display:block;font-size:11.5px;color:var(--dim);margin-top:2px;line-height:1.35}
+.mMeta{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:6px;
+  font:600 10px var(--mono);color:var(--faint);letter-spacing:.03em}
+.mMeta .rec{color:var(--ok)} .mMeta .nota{color:var(--amber2)}
+.missionCard[aria-pressed="true"]::after{content:"✓";position:absolute;top:6px;right:9px;
+  color:var(--amber);font-weight:800}
+.missionSummary{margin-top:11px;padding:11px 13px;border:1px solid var(--line);
+  border-left:3px solid var(--amber);clip-path:var(--cutSm);
+  background:linear-gradient(90deg,rgba(255,176,46,.07),rgba(255,176,46,.01));
+  font-size:12.5px;color:var(--dim);line-height:1.55}
+.missionSummary b{color:var(--ink)}
+.missionSummary .msTitle{font:800 15px var(--cond);letter-spacing:.12em;color:var(--amber2);text-transform:uppercase}
+.missionSummary ul{list-style:none;margin-top:3px}
+.missionSummary li::before{content:"▸ ";color:var(--cyan)}
+
+/* ---------- ajustes ---------- */
+.setWrap{display:grid;grid-template-columns:1fr;gap:4px 30px}
+.setGroup{margin-top:6px}
+.setGroup>h3{display:flex;align-items:center;gap:9px;margin:12px 0 4px;color:var(--cyan2);
+  font:700 10.5px var(--mono);letter-spacing:.3em;text-transform:uppercase}
+.setGroup>h3::after{content:"";flex:1;height:1px;background:var(--line)}
+.opt{display:flex;justify-content:space-between;align-items:center;gap:16px;
+  min-height:50px;padding:5px 2px;border-bottom:1px solid rgba(110,190,225,.12);font-size:14px}
+.opt .optName{flex:1;min-width:0}
+.opt .optName small{display:block;font-size:11px;color:var(--faint);line-height:1.3}
+.opt select{flex:none;min-width:138px;min-height:44px;padding:8px 32px 8px 11px;
+  background-color:rgba(9,18,27,.92);border:1px solid var(--line2);clip-path:var(--cutSm);
+  appearance:none;-webkit-appearance:none;font-weight:600;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%233fd6f2' stroke-width='1.8'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 11px center}
+.opt select option{background:#0b1622;color:var(--ink)}
+.rangeWrap{flex:none;display:flex;align-items:center;gap:10px;width:min(230px,52%)}
+.opt input[type=range]{flex:1;min-width:80px;height:44px;accent-color:var(--amber);
+  touch-action:pan-x;cursor:pointer;background:transparent}
+.valBadge{flex:none;min-width:52px;text-align:center;padding:4px 6px;
+  font:700 12px var(--mono);color:var(--amber2);border:1px solid rgba(255,176,46,.4);
+  background:var(--amberDim);clip-path:var(--cutSm)}
+.opt input[type=checkbox]{flex:none;appearance:none;-webkit-appearance:none;cursor:pointer;
+  width:54px;height:30px;border:1px solid var(--line2);clip-path:var(--cutSm);
+  background:rgba(9,18,27,.92);position:relative;transition:background .18s,border-color .18s}
+.opt input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;
+  background:var(--faint);clip-path:var(--cutSm);transition:left .18s,background .18s}
+.opt input[type=checkbox]:checked{background:rgba(255,176,46,.25);border-color:var(--amber)}
+.opt input[type=checkbox]:checked::after{left:27px;background:var(--amber);
+  box-shadow:0 0 10px rgba(255,176,46,.6)}
+
+/* ---------- blocos compartilhados: briefing / piloto / resultado ---------- */
+.metaChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.metaChip{padding:5px 10px;border:1px solid var(--line);clip-path:var(--cutSm);
+  background:rgba(10,20,30,.6);font:600 11px var(--mono);letter-spacing:.05em;color:var(--dim)}
+.metaChip b{color:var(--cyan2)} .metaChip.amber b{color:var(--amber2)}
+.secGrid{display:grid;grid-template-columns:1fr;gap:10px;margin-top:13px}
+.secBlock{padding:12px 14px;border:1px solid var(--line);clip-path:var(--cutSm);
+  background:rgba(9,17,26,.55);font-size:13.5px;line-height:1.6;color:var(--dim)}
+.secBlock h3{font:800 14px var(--cond);letter-spacing:.22em;text-transform:uppercase;
+  color:var(--cyan2);margin-bottom:6px}
+.secBlock.amber h3{color:var(--amber2)} .secBlock.danger h3{color:var(--danger)}
+.secBlock b{color:var(--ink)}
+.secBlock ul{list-style:none}
+.secBlock li{padding:2.5px 0}
+.secBlock li::before{content:"▸ ";color:var(--amber);font-weight:700}
+.secBlock li.done::before{content:"✓ ";color:var(--ok)}
+.secBlock li.pending{color:var(--faint)} .secBlock li.pending::before{content:"○ ";color:var(--faint)}
+.briefLead{font-size:14.5px;line-height:1.65;color:var(--ink);margin-top:11px;
+  padding-left:12px;border-left:3px solid var(--cyan)}
+.metricGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.metric{padding:10px 11px;border:1px solid var(--line);clip-path:var(--cutSm);
+  background:rgba(10,20,30,.55)}
+.metric b{display:block;font:800 21px/1.1 var(--cond);letter-spacing:.04em;color:var(--ink)}
+.metric span{font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint)}
+.metric.hero{border-color:rgba(255,176,46,.55);background:var(--amberDim)}
+.metric.hero b{color:var(--amber2);font-size:27px}
+.gradeRow{display:flex;gap:15px;align-items:stretch;margin-top:13px}
+.gradeTile{flex:none;width:104px;display:grid;place-content:center;text-align:center;
+  border:1px solid rgba(255,176,46,.6);clip-path:var(--cut);
+  background:radial-gradient(circle at 50% 35%,rgba(255,176,46,.28),rgba(60,38,4,.35) 75%)}
+.gradeTile .gLetter{font:800 62px/.95 var(--cond);font-style:italic;color:var(--amber2);
+  text-shadow:0 0 26px rgba(255,176,46,.5)}
+.gradeTile .gLabel{font:700 9px var(--mono);letter-spacing:.3em;color:var(--amber)}
+.gradeTile.fail{border-color:rgba(255,90,78,.55);
+  background:radial-gradient(circle at 50% 35%,rgba(255,90,78,.22),rgba(60,10,6,.35) 75%)}
+.gradeTile.fail .gLetter{color:#ff9a90;text-shadow:0 0 26px rgba(255,90,78,.45)}
+.gradeTile.fail .gLabel{color:var(--danger)}
+.gradeSide{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px;
+  font-size:13.5px;color:var(--dim);line-height:1.55}
+.gradeSide b{color:var(--ink)}
+.achGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.ach{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border:1px solid var(--line);
+  clip-path:var(--cutSm);background:rgba(10,20,30,.5);font-size:12px;line-height:1.4;color:var(--dim)}
+.ach .medal{flex:none;width:30px;height:30px;display:grid;place-content:center;font-size:15px;
+  border:1px solid var(--line2);clip-path:var(--cutSm);background:var(--cyanDim)}
+.ach b{display:block;color:var(--ink);font-size:13px}
+.ach.locked{opacity:.52;filter:grayscale(.8)}
+.ach.locked .medal{background:transparent}
+.histList{list-style:none;font-size:13px}
+.histList li{display:flex;gap:10px;align-items:baseline;padding:6px 2px;
+  border-bottom:1px solid rgba(110,190,225,.12);color:var(--dim)}
+.histList .hRes{flex:none;font:700 10px var(--mono);letter-spacing:.14em;padding:2px 7px;
+  border:1px solid;clip-path:var(--cutSm)}
+.histList .hRes.win{color:var(--ok);border-color:rgba(79,227,154,.5)}
+.histList .hRes.lose{color:var(--danger);border-color:rgba(255,90,78,.5)}
+.histList .hName{flex:1;color:var(--ink);font-weight:600}
+.histList .hMeta{font-family:var(--mono);font-size:11.5px}
+.ctxLine{margin-top:8px;font-size:13px;color:var(--dim)}
+.ctxLine b{color:var(--cyan2)}
+#crashReason{margin-top:10px;padding:12px 14px;border:1px solid rgba(255,90,78,.45);
+  border-left:3px solid var(--danger);clip-path:var(--cutSm);background:var(--dangerDim);
+  font-size:14.5px;line-height:1.6}
+#pause .panel,#crash .panel{width:min(420px,100%)}
+#result .panel{width:min(640px,100%)}
+
+/* ---------- controles ---------- */
+.ctrlGrid{display:grid;grid-template-columns:1fr;gap:6px 30px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td{padding:6.5px 7px;border-bottom:1px solid rgba(110,190,225,.12);color:var(--dim);vertical-align:top}
+td:first-child{white-space:nowrap;width:1%}
+kbd{display:inline-block;padding:2px 8px;margin-right:2px;font:700 11.5px var(--mono);color:var(--cyan2);
+  border:1px solid var(--line2);border-bottom-width:2.5px;clip-path:var(--cutSm);
+  background:rgba(10,20,30,.75)}
+.how{font-size:13px;color:var(--dim);line-height:1.65;margin-top:14px;padding:12px 14px;
+  border:1px solid var(--line);border-left:3px solid var(--cyan);clip-path:var(--cutSm);
+  background:rgba(9,17,26,.55)}
+.how b{color:var(--ink)}
+
+/* ---------- loading / erro ---------- */
+#loading,#error{position:fixed;inset:0;z-index:20;display:grid;place-content:center;
+  text-align:center;padding:24px;background:
+  radial-gradient(ellipse 70% 45% at 50% 38%,rgba(63,214,242,.10),transparent),
+  linear-gradient(rgba(110,190,225,.05) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(110,190,225,.05) 1px,transparent 1px),var(--bg);
+  background-size:auto,44px 44px,44px 44px,auto}
+#loading .brandMark{width:74px;height:74px;margin:0 auto 16px;padding:10px}
+#loading h1{font-size:44px}
+#loading .loadSub{color:var(--dim);font:600 11px var(--mono);letter-spacing:.34em;margin-top:12px;text-transform:uppercase}
+.loadBar{width:min(320px,72vw);height:6px;margin:20px auto 0;background:rgba(120,170,200,.16);
+  clip-path:var(--cutSm);overflow:hidden}
+.loadBar i{display:block;height:100%;width:38%;
+  background:linear-gradient(90deg,transparent,var(--amber),var(--cyan2),transparent);
+  animation:loadSlide 1.15s ease-in-out infinite}
+@keyframes loadSlide{from{transform:translateX(-110%)}to{transform:translateX(280%)}}
+#error{color:#ff9a90;font-size:15px;line-height:1.6;letter-spacing:.02em}
+
+/* ---------- UI de voo: topo, caixa de missão, rádio ---------- */
+#top{position:fixed;z-index:3;left:calc(10px + var(--sal));right:calc(10px + var(--sar));
+  top:calc(8px + var(--sat));display:flex;justify-content:space-between;align-items:flex-start;
+  pointer-events:none;gap:8px}
+#top>div{display:flex;gap:7px;pointer-events:auto}
+#top button{min-width:54px;min-height:48px;padding:6px 10px;
+  font:700 11px var(--mono);letter-spacing:.1em;color:var(--cyan2);
+  background:rgba(6,13,20,.72);border-color:var(--line2);
+  backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+#top button.on,#btnBrake.on{border-color:var(--ok);color:var(--ok);
+  box-shadow:inset 0 0 0 1px rgba(79,227,154,.5),inset 0 -3px 0 var(--ok)}
+body.touch-controls #topDesktopOps{display:none}
+#mission{position:fixed;z-index:3;left:calc(10px + var(--sal));top:calc(64px + var(--sat));
+  max-width:min(300px,34vw);padding:8px 12px 9px;pointer-events:none;white-space:pre-line;
+  font:600 12.5px/1.5 var(--mono);color:var(--ink);
+  background:linear-gradient(90deg,rgba(255,176,46,.13),rgba(6,13,20,.68) 55%);
+  border:1px solid var(--line);border-left:3px solid var(--amber);clip-path:var(--cutSm);
+  backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+  text-shadow:0 1px 3px rgba(0,0,0,.7)}
+#mission::before{content:"◈ OBJETIVO";display:block;font-size:8.5px;letter-spacing:.34em;
+  color:var(--amber);margin-bottom:3px}
+#mission:empty{display:none}
+#toast{position:fixed;z-index:4;left:50%;top:29%;transform:translate(-50%,-6px);
+  width:max-content;max-width:min(580px,86vw);padding:10px 16px 10px 13px;pointer-events:none;
+  font:600 13.5px/1.45 var(--mono);text-align:left;color:var(--ink);
+  background:linear-gradient(90deg,rgba(63,214,242,.16),rgba(6,13,20,.82) 45%);
+  border:1px solid var(--line2);border-left:3px solid var(--cyan);clip-path:var(--cutSm);
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  box-shadow:0 12px 30px rgba(0,0,0,.5);
+  opacity:0;transition:opacity .22s,transform .22s}
+#toast::before{content:"◉ RÁDIO · ";color:var(--cyan);font-size:11px;letter-spacing:.14em}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#flash{position:fixed;inset:0;z-index:2;pointer-events:none;
+  box-shadow:inset 0 0 120px 30px #ff2a1c;opacity:0}
+#flash.go{animation:hit .7s ease-out}@keyframes hit{from{opacity:.85}to{opacity:0}}
+
+/* ---------- cluster touch (geometria funcional preservada) ---------- */
+#touch{position:fixed;z-index:3;inset:0;pointer-events:none}
+#touch>*{position:absolute;pointer-events:auto;touch-action:none}
+#stick{left:calc(14px + var(--sal));bottom:calc(14px + var(--sab));
+  width:min(168px,42vh);aspect-ratio:1;border-radius:50%;
+  border:2px solid rgba(120,220,245,.45);
+  background:
+    linear-gradient(rgba(120,220,245,.16),rgba(120,220,245,.16)) center/1px 78% no-repeat,
+    linear-gradient(90deg,rgba(120,220,245,.16),rgba(120,220,245,.16)) center/78% 1px no-repeat,
+    radial-gradient(circle,transparent 52%,rgba(63,214,242,.07) 53%,transparent 62%),
+    rgba(6,12,18,.36);
+  box-shadow:inset 0 0 26px rgba(0,0,0,.4),0 0 0 5px rgba(6,12,18,.22)}
+#knob{position:absolute;left:32%;top:32%;width:36%;height:36%;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#f4f9ff,#93a9ba 68%,#54687a);
+  border:2px solid var(--cyan2);pointer-events:none;
+  box-shadow:0 3px 10px rgba(0,0,0,.5),inset 0 0 0 3px rgba(255,176,46,.35);
+  transition:transform .02s linear}
+#throttle{left:calc(14px + var(--sal) + min(168px,42vh) + 10px);bottom:calc(14px + var(--sab));
+  width:48px;height:min(190px,46vh);border:1.5px solid rgba(120,220,245,.45);
+  background:rgba(6,12,18,.5);border-radius:10px}
+#thrFill{position:absolute;left:4px;right:4px;bottom:4px;border-radius:6px;
+  background:linear-gradient(var(--amber) 0%,var(--ok) 42%,rgba(79,227,154,.35) 100%);pointer-events:none}
+#throttle i{position:absolute;left:0;right:0;bottom:85%;border-top:1.5px dashed var(--amber);pointer-events:none}
+#thrText{position:absolute;width:100%;top:-21px;text-align:center;
+  font:700 11px var(--mono);color:var(--cyan2);text-shadow:0 1px 3px #000;
+  pointer-events:none;letter-spacing:.05em}
+#btnBoost{left:calc(14px + var(--sal) + min(168px,42vh) + 10px);
+  bottom:calc(14px + var(--sab) + min(190px,46vh) + 8px);
+  width:48px;min-height:48px;padding:4px 2px;border-radius:10px;clip-path:none;
+  font:800 10.5px var(--cond);letter-spacing:.1em;
+  background:rgba(44,24,4,.8);border:1.5px solid rgba(255,176,46,.6);color:var(--amber)}
+#btnBoost.on,#btnBoost.pressed{background:rgba(255,176,46,.4);color:#fff2d9;
+  box-shadow:0 0 16px rgba(255,176,46,.55)}
+#rudder{left:calc(14px + var(--sal));bottom:calc(14px + var(--sab) + min(168px,42vh) + 8px);
+  width:min(168px,42vh);height:40px;border-radius:20px;
+  border:1.5px solid rgba(120,220,245,.35);background:rgba(6,12,18,.34)}
+#rudderKnob{position:absolute;left:50%;top:3px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
+  background:rgba(230,244,252,.55);border:2px solid var(--cyan2);pointer-events:none}
+#rudder span{position:absolute;inset:0;display:flex;justify-content:space-between;align-items:center;
+  padding:0 13px;font:700 9px var(--mono);color:var(--dim);pointer-events:none;letter-spacing:.2em}
+#lookZone{right:0;top:0;bottom:0;width:48%;pointer-events:auto;touch-action:none;background:transparent}
+#combatCluster{right:calc(12px + var(--sar));bottom:calc(14px + var(--sab));
+  display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:auto}
+#btnFire{width:74px;height:74px;border-radius:50%;clip-path:none;padding:0;
+  font:800 14px var(--cond);letter-spacing:.14em;color:#fff;
+  background:radial-gradient(circle at 40% 32%,#ff7a55,#b01a12 72%);
+  border:2px solid rgba(255,205,185,.75);box-shadow:0 5px 18px rgba(180,20,10,.5),
+  inset 0 0 0 4px rgba(255,255,255,.10)}
+#btnFire.pressed{transform:scale(.93);filter:brightness(1.3)}
+#btnSecondary,#btnTarget,#btnFlare{width:54px;height:54px;border-radius:50%;clip-path:none;padding:2px;
+  font:800 10.5px var(--cond);letter-spacing:.08em;color:var(--cyan2);
+  background:radial-gradient(circle at 40% 32%,rgba(40,80,110,.9),rgba(10,24,38,.88) 75%);
+  border:1.5px solid rgba(120,220,245,.55)}
+#btnSecondary{border-color:rgba(255,176,46,.65);color:var(--amber2)}
+#btnSecondary.pressed,#btnTarget.pressed,#btnFlare.pressed{
+  background:radial-gradient(circle at 40% 32%,rgba(90,160,210,.85),rgba(20,50,80,.9) 75%);transform:scale(.95)}
+#utilRow{display:flex;gap:8px}
+#utilRow button,#btnBrake{min-width:54px;min-height:48px;padding:4px 8px;border-radius:10px;clip-path:none;
+  font:800 11px var(--cond);letter-spacing:.1em;color:var(--ink);
+  background:rgba(8,16,25,.74);border:1.5px solid rgba(160,210,235,.42);
+  transition:background .08s,border-color .08s,transform .08s}
+#utilRow button.on{border-color:var(--ok);color:var(--ok);
+  box-shadow:inset 0 0 0 1px rgba(79,227,154,.5)}
+#utilRow button.pressed,#btnBrake.pressed{background:rgba(255,255,255,.16);transform:scale(.96)}
+.portrait #stick{width:min(140px,36vw);left:calc(10px + var(--sal));bottom:calc(10px + var(--sab))}
+.portrait #throttle{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);height:min(150px,38vh);width:42px}
+.portrait #btnBoost{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);
+  bottom:calc(10px + var(--sab) + min(150px,38vh) + 6px)}
+.portrait #rudder{display:none}
+.portrait #lookZone{width:55%}
+.portrait #combatCluster{bottom:calc(10px + var(--sab));right:calc(8px + var(--sar))}
+.portrait #btnFire{width:62px;height:62px}
+#rotate{position:fixed;z-index:4;left:50%;transform:translateX(-50%);
+  bottom:calc(300px + var(--sab));display:none;width:max-content;max-width:88vw;text-align:center;
+  padding:9px 16px;pointer-events:none;font:700 12.5px var(--mono);letter-spacing:.06em;
+  color:var(--amber2);background:rgba(20,14,2,.88);border:1px solid var(--amber);clip-path:var(--cutSm)}
+.portrait #flightui:not([hidden]) ~ #rotate{display:block}
+.portrait #rotate{bottom:auto;top:calc(118px + var(--sat))}
+
+/* ---------- PC: aproveita a largura ---------- */
+@media (min-width:900px){
+  .setWrap,.ctrlGrid,.secGrid{grid-template-columns:1fr 1fr}
+  .secGrid .span2{grid-column:1/-1}
+  .metricGrid{grid-template-columns:repeat(4,1fr)}
+  #menu .panel{width:min(560px,54vw)}
+  h1{font-size:46px}
+}
+@media (min-width:640px) and (max-width:899px){
+  .setWrap{grid-template-columns:1fr 1fr}
+  .secGrid{grid-template-columns:1fr 1fr}
+  .secGrid .span2{grid-column:1/-1}
+}
+
+/* ---------- celular paisagem (referência 780×360): compacto, CTA fixo ---------- */
+@media (orientation:landscape) and (max-height:540px){
+  .screen{padding:calc(8px + var(--sat)) calc(12px + var(--sar)) calc(8px + var(--sab)) calc(12px + var(--sal))}
+  .panel{padding:13px 17px 14px}
+  #menu .panel{width:min(540px,64vw)}
+  h1{font-size:29px}h1 em{display:inline;margin-left:9px}
+  h2{font-size:22px}
+  .brandMark{width:42px;height:42px;padding:5px}
+  .tag{margin-top:3px;font-size:9.5px}
+  .pilotCard{margin-top:10px;padding:7px 11px}
+  .pilotCard .pcRank{font-size:18px}
+  .secLabel{margin:11px 0 6px}
+  .planes button{padding:8px 10px}
+  .planeDesc{min-height:0;margin:4px 0 6px}
+  .planeName{font-size:17px}
+  .resTile{padding:5px 6px}.resTile b{font-size:14px}
+  #planeInfo{margin-top:7px}
+  .paintChip{min-height:42px}
+  .seg button{min-height:44px}
+  .go{min-height:50px;margin-top:9px;font-size:18px}
+  .row{margin-top:6px}.row button{min-height:46px}
+  .stack button{min-height:46px;margin-top:6px}
+  /* CTA sempre visível enquanto o painel rola */
+  #freeBox,#missionBox{display:contents}
+  #menu .go,#briefing .go,#pilot .go,#settings .go,#controls .go,#result .go{
+    position:sticky;bottom:0;z-index:2;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 -16px 24px 8px rgba(5,10,16,.88)}
+  .missionCard{padding:8px 10px}.mNum{font-size:24px}
+  .opt{min-height:46px;font-size:13.5px}
+  .metricGrid{grid-template-columns:repeat(4,1fr)}
+  .gradeTile{width:88px}.gradeTile .gLetter{font-size:50px}
+  td{padding:5px 7px}
+  #mission{top:calc(60px + var(--sat));font-size:12px}
+  /* Cluster de combate compacto: a coluna inteira (util + 5 botões)
+     estourava os 360px e cobria o radar do HUD. A fileira utilitária
+     sobe para o canto superior direito (livre no touch) e os botões de
+     combate encolhem sem perder o alvo mínimo de toque. */
+  #combatCluster{gap:6px}
+  #btnFire{width:64px;height:64px}
+  #btnSecondary,#btnTarget,#btnFlare{width:48px;height:48px}
+  #btnBrake{min-width:54px;min-height:40px}
+  #utilRow{position:fixed;top:calc(8px + var(--sat));right:calc(12px + var(--sar));gap:6px}
+  #utilRow button{min-width:50px;min-height:44px}
+}
+
+/* ---------- retrato estreito (360px): menu como folha inferior ---------- */
+.portrait .screen{padding:calc(10px + var(--sat)) calc(10px + var(--sar)) calc(10px + var(--sab)) calc(10px + var(--sal))}
+.portrait #menu .panel{margin:auto auto 0;width:100%;max-height:calc(100dvh - 96px - var(--sat) - var(--sab))}
+.portrait #menu .go,.portrait #result .go{position:sticky;bottom:0;z-index:2;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 -16px 24px 8px rgba(5,10,16,.88)}
+.portrait #freeBox,.portrait #missionBox{display:contents}
+@media (max-width:430px){
+  .panel{padding:16px 15px 14px}
+  h1{font-size:34px}
+  .brandMark{width:44px;height:44px}
+  .opBadge{display:none}
+  .planes{gap:7px}.planes button{padding:9px 9px}
+  .planes button[aria-pressed="true"]::after{content:"✓"}
+  .planeDesc{font-size:11px}
+  .stat{grid-template-columns:62px 1fr 22px}
+  .resGrid{grid-template-columns:repeat(2,1fr)}
+  #missionList{grid-template-columns:1fr}
+  .achGrid{grid-template-columns:1fr}
+  .metricGrid{grid-template-columns:repeat(2,1fr)}
+  .gradeTile{width:84px}.gradeTile .gLetter{font-size:48px}
+  .rangeWrap{width:56%}
+  .opt select{min-width:118px}
+  #mission{max-width:62vw}
+}
+
+/* ---------- movimento reduzido (sistema ou ajuste do jogo) ---------- */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+body.reduce-flash *,body.reduce-flash *::before,body.reduce-flash *::after{
+  animation:none!important;transition:none!important}
+body.reduce-flash #toast{transition:opacity .01s!important}
 </style>
 </head>
 <body>
 <canvas id="gl" aria-label="Vista 3D do voo"></canvas>
 <canvas id="hud" aria-hidden="true"></canvas>
 
-<style>
-#loading,#error{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--bg);z-index:20;letter-spacing:.2em}
-#error{letter-spacing:0;color:#ff8a80}
-</style>
-<div id="loading">MODERN AIR COMBAT<br><small style="color:var(--dim)">Gerando terreno e aeronaves…</small></div>
+<div id="loading" role="status" aria-label="Carregando">
+  <div>
+    <div class="brandMark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M24 4 L29 20 L44 30 L44 37 L29 31 L29 40 L34 44 L34 47 L24 45 L14 47 L14 44 L19 40 L19 31 L4 37 L4 30 L19 20 Z" fill="currentColor" fill-opacity=".18"/></svg></div>
+    <h1>MODERN<em>AIR COMBAT</em></h1>
+    <p class="loadSub">Gerando terreno e aeronaves</p>
+    <div class="loadBar" aria-hidden="true"><i></i></div>
+  </div>
+</div>
 <div id="error" hidden></div>
 
-<style>
-.screen{position:fixed;inset:0;z-index:5;display:flex;overflow:auto;touch-action:pan-y;padding:calc(14px + var(--sat)) calc(18px + var(--sar)) calc(14px + var(--sab)) calc(18px + var(--sal))}
-.panel{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--accent);padding:18px 20px;width:min(420px,100%);margin:auto}
-#menu{pointer-events:none}#menu .panel{pointer-events:auto;margin:auto auto auto 0;touch-action:pan-y}
-h1{font:800 34px/0.95 "Barlow Condensed","Arial Narrow","Roboto Condensed",sans-serif;letter-spacing:.04em;font-style:italic}
-h1 em{display:block;color:var(--accent);font-style:italic}
-h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1em;margin-bottom:12px}
-.tag{color:var(--dim);font-size:12px;letter-spacing:.14em;margin:6px 0 12px}
-.planes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.planes button{padding:8px 10px;text-align:left;min-height:52px}
-.planes b{display:block;font-size:14px}.planes span{font-size:11px;color:var(--dim)}
-.planes button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
-#planeInfo,#missionInfo{font-size:12.5px;color:var(--dim);margin:8px 0 4px}
-#modeRow button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
-#missionList{margin-top:8px}#missionList button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
-#missionList button:disabled{opacity:.38;cursor:default}
-.stat{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:8px;font-size:11px;color:var(--dim)}
-.stat i{height:4px;background:#1b2835}.stat b{display:block;height:100%;background:var(--ok)}
-.go{display:block;width:100%;min-height:48px;margin-top:10px;font-weight:700;letter-spacing:.16em;background:var(--accent);border-color:var(--accent);color:#171003}
-.row{display:flex;gap:8px;margin-top:8px}.row button{flex:1;min-height:42px}
-.stack button{display:block;width:100%;min-height:46px;margin-top:8px;letter-spacing:.08em}
-</style>
+<!-- ================= MENU PRINCIPAL ================= -->
 <section id="menu" class="screen" hidden aria-labelledby="menuTitle">
   <div class="panel">
-    <div class="menuHead">
-      <h1 id="menuTitle">MODERN<em>AIR COMBAT</em></h1>
-      <span class="betaBadge">OPERAÇÃO FINAL</span>
+    <div class="brand">
+      <div class="brandMark" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path d="M24 4 L29 20 L44 30 L44 37 L29 31 L29 40 L34 44 L34 47 L24 45 L14 47 L14 44 L19 40 L19 31 L4 37 L4 30 L19 20 Z" fill="currentColor" fill-opacity=".18"/></svg></div>
+      <div class="brandText">
+        <h1 id="menuTitle">MODERN<em>AIR COMBAT</em></h1>
+        <p class="tag">Realismo na experiência · Arcade na jogabilidade</p>
+      </div>
+      <span class="opBadge">OPERAÇÃO<b>INTERFACE</b></span>
     </div>
-    <p class="tag">REALISMO NA EXPERIÊNCIA · ARCADE NA JOGABILIDADE</p>
-    <p class="secLabel" id="planeLabel">AERONAVE</p>
+
+    <div id="pilotLine" class="pilotCard" aria-live="polite"></div>
+
+    <p class="secLabel" id="planeLabel">Aeronave <span class="hint">toque para comparar</span></p>
     <div class="planes" role="group" aria-labelledby="planeLabel">
-      <button data-plane="kestrel"><b>AV-16 Kestrel</b><span>Monomotor · ágil</span></button>
-      <button data-plane="vanta"><b>AV-31 Vanta</b><span>Bimotor · potente</span></button>
+      <button data-plane="kestrel" aria-pressed="true"><span class="planeName">AV-16 KESTREL</span><span class="planeRole">Multimissão monomotor</span></button>
+      <button data-plane="vanta" aria-pressed="false"><span class="planeName">AV-31 VANTA</span><span class="planeRole">Superioridade aérea bimotor</span></button>
     </div>
     <p id="planeInfo"></p>
-    <div id="planeStats"></div>
-    <label class="opt">Pintura<select id="selPaint"></select></label>
-    <p id="pilotLine" class="tag"></p>
-    <p class="secLabel" id="modeLabel">MODO</p>
-    <div class="row" id="modeRow" role="group" aria-labelledby="modeLabel">
-      <button id="btnModeFree" aria-pressed="true">VOO LIVRE</button>
-      <button id="btnModeMission" aria-pressed="false">MISSÃO</button>
+    <div id="planeStats" class="resGrid"></div>
+
+    <p class="secLabel" id="paintLabel">Pintura</p>
+    <div id="paintChips" class="paintChips" role="group" aria-labelledby="paintLabel"></div>
+    <select id="selPaint" class="srOnly" aria-label="Pintura da aeronave" tabindex="-1"></select>
+
+    <p class="secLabel" id="modeLabel">Modo de operação</p>
+    <div class="seg" id="modeRow" role="group" aria-labelledby="modeLabel">
+      <button id="btnModeFree" aria-pressed="true">VOO LIVRE<small>ilha aberta · sem hostis</small></button>
+      <button id="btnModeMission" aria-pressed="false">MISSÃO<small>campanha · 6 operações</small></button>
     </div>
+
     <div id="freeBox">
-      <button class="go" id="btnPlay">DECOLAR · PISTA</button>
+      <button class="go" id="btnPlay">DECOLAR · PISTA<small>acelerador a 100% · puxe a 150 kt</small></button>
       <div class="row"><button id="btnAir">Começar no ar</button><button id="btnTutorial">Treino guiado</button></div>
       <div class="row"><button id="btnPilot">Registro do piloto</button><button id="btnSettings">Ajustes</button><button id="btnControls">Controles</button></div>
     </div>
+
     <div id="missionBox" hidden>
-      <div class="planes" id="missionList"></div>
-      <label class="opt">Dificuldade<select id="selDifficulty">
+      <p class="secLabel">Campanha <span class="hint">selecione a operação</span></p>
+      <div id="missionList"></div>
+      <p class="secLabel" id="diffLabel">Dificuldade</p>
+      <div class="seg small" role="group" aria-labelledby="diffLabel">
+        <button id="btnDiffEasy" aria-pressed="false">FÁCIL</button>
+        <button id="btnDiffNormal" aria-pressed="true">NORMAL</button>
+        <button id="btnDiffHard" aria-pressed="false">DIFÍCIL</button>
+      </div>
+      <select id="selDifficulty" class="srOnly" aria-label="Dificuldade" tabindex="-1">
         <option value="easy">Fácil</option><option value="normal" selected>Normal</option><option value="hard">Difícil</option>
-      </select></label>
-      <p id="missionInfo"></p>
-      <button class="go" id="btnMission">BRIEFING DA MISSÃO</button>
+      </select>
+      <div id="missionInfo" class="missionSummary"></div>
+      <button class="go" id="btnMission">BRIEFING DA MISSÃO<small>objetivos · hostis · recursos</small></button>
       <div class="row"><button id="btnPilot2">Registro do piloto</button><button id="btnSettings2">Ajustes</button><button id="btnControls2">Controles</button></div>
     </div>
   </div>
 </section>
 
-<style>
-.opt{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:40px;border-bottom:1px solid var(--line)}
-.opt select{background:#111b26;border:1px solid var(--line);padding:5px 8px;min-width:130px}
-.opt input[type=range]{width:150px;accent-color:var(--accent);touch-action:pan-x}
-.opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
-</style>
+<!-- ================= BRIEFING ================= -->
 <section id="briefing" class="screen" hidden aria-labelledby="briefingTitle">
   <div class="panel wide">
+    <p class="eyebrow">Briefing de operação</p>
     <h2 id="briefingTitle">BRIEFING</h2>
-    <div id="briefingBody" style="font-size:14px;line-height:1.65"></div>
-    <button id="btnBriefGo" class="go">DECOLAR PARA A MISSÃO</button>
+    <div id="briefingBody"></div>
+    <button id="btnBriefGo" class="go">DECOLAR PARA A MISSÃO<small>você já entra no ar, em velocidade de combate</small></button>
     <div class="row"><button class="back">Voltar ao menu</button></div>
   </div>
 </section>
 
+<!-- ================= REGISTRO DO PILOTO ================= -->
 <section id="pilot" class="screen" hidden aria-labelledby="pilotTitle">
   <div class="panel wide">
+    <p class="eyebrow">Esquadrilha · arquivo pessoal</p>
     <h2 id="pilotTitle">REGISTRO DO PILOTO</h2>
-    <div id="pilotBody" style="font-size:13.5px;line-height:1.65"></div>
+    <div id="pilotBody"></div>
     <button class="back go">VOLTAR</button>
   </div>
 </section>
 
+<!-- ================= AJUSTES ================= -->
 <section id="settings" class="screen" hidden aria-labelledby="settingsTitle">
   <div class="panel wide">
+    <p class="eyebrow">Sistemas da aeronave</p>
     <h2 id="settingsTitle">AJUSTES</h2>
-    <div class="optGrid">
-    <label class="opt">Qualidade gráfica<select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
-    <label class="opt">Céu<select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option><option value="night">Noite</option></select></label>
-    <label class="opt">Turbulência<select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
-    <label class="opt">Assistência de voo<select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
-    <label class="opt">Sensibilidade do manche<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
-    <label class="opt">Falhas aleatórias<input type="checkbox" data-set="faults"></label>
-    <label class="opt">Inverter arfagem<input type="checkbox" data-set="invert"></label>
-    <label class="opt">Controles touch<input type="checkbox" data-set="touch"></label>
-    <label class="opt">Volume geral<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
-    <label class="opt">Motor e vento<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
-    <label class="opt">Alertas<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
-    <label class="opt">Zona morta do manche<input type="range" min="0" max="0.2" step="0.01" data-set="deadzone"></label>
-    <label class="opt">Vibração<select data-set="vibration"><option value="off">Desligada</option><option value="light">Leve</option><option value="strong">Forte</option></select></label>
-    <label class="opt">Tremida de câmera<input type="range" min="0" max="1.5" step="0.1" data-set="shake"></label>
-    <label class="opt">Reduzir piscadas de alerta<input type="checkbox" data-set="reduceFlash"></label>
+    <div class="setWrap">
+      <div class="setGroup">
+        <h3>Gráficos</h3>
+        <label class="opt"><span class="optName">Qualidade gráfica</span><select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
+        <label class="opt"><span class="optName">Céu</span><select data-set="time"><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="overcast">Nublado</option><option value="night">Noite</option></select></label>
+        <label class="opt"><span class="optName">Turbulência</span><select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
+      </div>
+      <div class="setGroup">
+        <h3>Áudio</h3>
+        <label class="opt"><span class="optName">Volume geral</span><span class="rangeWrap"><input type="range" min="0" max="1" step="0.05" data-set="master"><output class="valBadge" id="val-master"></output></span></label>
+        <label class="opt"><span class="optName">Motor e vento</span><span class="rangeWrap"><input type="range" min="0" max="1" step="0.05" data-set="engine"><output class="valBadge" id="val-engine"></output></span></label>
+        <label class="opt"><span class="optName">Alertas</span><span class="rangeWrap"><input type="range" min="0" max="1" step="0.05" data-set="warn"><output class="valBadge" id="val-warn"></output></span></label>
+      </div>
+      <div class="setGroup">
+        <h3>Controles</h3>
+        <label class="opt"><span class="optName">Sensibilidade do manche</span><span class="rangeWrap"><input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"><output class="valBadge" id="val-sensitivity"></output></span></label>
+        <label class="opt"><span class="optName">Zona morta do manche</span><span class="rangeWrap"><input type="range" min="0" max="0.2" step="0.01" data-set="deadzone"><output class="valBadge" id="val-deadzone"></output></span></label>
+        <label class="opt"><span class="optName">Inverter arfagem</span><input type="checkbox" data-set="invert"></label>
+        <label class="opt"><span class="optName">Controles touch</span><input type="checkbox" data-set="touch"></label>
+        <label class="opt"><span class="optName">Vibração</span><select data-set="vibration"><option value="off">Desligada</option><option value="light">Leve</option><option value="strong">Forte</option></select></label>
+        <label class="opt"><span class="optName">Tremida de câmera</span><span class="rangeWrap"><input type="range" min="0" max="1.5" step="0.1" data-set="shake"><output class="valBadge" id="val-shake"></output></span></label>
+      </div>
+      <div class="setGroup">
+        <h3>Assistência e acessibilidade</h3>
+        <label class="opt"><span class="optName">Assistência de voo<small>Desligada = física pura · Alta = recuperação fácil</small></span><select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
+        <label class="opt"><span class="optName">Falhas aleatórias<small>sistemas podem falhar durante o voo</small></span><input type="checkbox" data-set="faults"></label>
+        <label class="opt"><span class="optName">Reduzir piscadas de alerta<small>também acalma as animações dos menus</small></span><input type="checkbox" data-set="reduceFlash"></label>
+      </div>
     </div>
     <button class="back go">PRONTO</button>
   </div>
 </section>
 
-<style>
-table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;border-bottom:1px solid var(--line)}td:first-child{color:var(--accent);white-space:nowrap}
-.how{font-size:13px;color:var(--dim);margin-top:10px}
-</style>
+<!-- ================= CONTROLES ================= -->
 <section id="controls" class="screen" hidden aria-labelledby="controlsTitle">
   <div class="panel wide">
+    <p class="eyebrow">Manual de voo</p>
     <h2 id="controlsTitle">CONTROLES</h2>
-    <table>
-      <tr><td>S / W</td><td>Subir / descer (ou setas)</td></tr>
-      <tr><td>A / D</td><td>Rolar para esquerda / direita</td></tr>
-      <tr><td>Q / E</td><td>Leme esquerda / direita</td></tr>
-      <tr><td>Shift / Ctrl</td><td>Acelerador + / − (X / Z também)</td></tr>
-      <tr><td>B · V</td><td>Freio das rodas (segurar) · freio aerodinâmico</td></tr>
-      <tr><td>G · C</td><td>Trem de pouso · câmera</td></tr>
-      <tr><td>Espaço</td><td>Pausar</td></tr>
-      <tr><td>Arrastar · roda</td><td>Olhar ao redor · zoom (R recentra)</td></tr>
-      <tr><td>F (segurar)</td><td>Canhão</td></tr>
-      <tr><td>T</td><td>Lançar míssil (precisa travar o alvo)</td></tr>
-      <tr><td>Tab / Y</td><td>Trocar alvo</td></tr>
-      <tr><td>J</td><td>Sinalizadores (desviar míssil inimigo)</td></tr>
-      <tr><td>Esc · H</td><td>Pausar · ajuda (controles)</td></tr>
-      <tr><td>Controle (gamepad)</td><td>Manche esquerdo voa · direito olha · RT canhão · LT turbo · A míssil · B alvo · X sinalizador · Y câmera</td></tr>
-      <tr><td>Shift no máximo</td><td>Pós-combustor (TURBO)</td></tr>
-      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar · SINALIZ. desviar míssil</td></tr>
-    </table>
+    <div class="ctrlGrid">
+      <div class="setGroup">
+        <h3>Voo</h3>
+        <table>
+          <tr><td><kbd>S</kbd>/<kbd>W</kbd></td><td>Subir / descer (ou setas)</td></tr>
+          <tr><td><kbd>A</kbd>/<kbd>D</kbd></td><td>Rolar para esquerda / direita</td></tr>
+          <tr><td><kbd>Q</kbd>/<kbd>E</kbd></td><td>Leme esquerda / direita</td></tr>
+          <tr><td><kbd>Shift</kbd>/<kbd>Ctrl</kbd></td><td>Acelerador + / − (X / Z também)</td></tr>
+          <tr><td><kbd>Shift</kbd> no máximo</td><td>Pós-combustor (TURBO)</td></tr>
+          <tr><td><kbd>B</kbd> · <kbd>V</kbd></td><td>Freio das rodas (segurar) · freio aerodinâmico</td></tr>
+          <tr><td><kbd>G</kbd></td><td>Trem de pouso</td></tr>
+        </table>
+      </div>
+      <div class="setGroup">
+        <h3>Combate</h3>
+        <table>
+          <tr><td><kbd>F</kbd> (segurar)</td><td>Canhão</td></tr>
+          <tr><td><kbd>T</kbd></td><td>Lançar míssil (precisa travar o alvo)</td></tr>
+          <tr><td><kbd>Tab</kbd>/<kbd>Y</kbd></td><td>Trocar alvo</td></tr>
+          <tr><td><kbd>J</kbd></td><td>Sinalizadores (desviar míssil inimigo)</td></tr>
+        </table>
+        <h3>Câmera e sistema</h3>
+        <table>
+          <tr><td><kbd>C</kbd></td><td>Câmera (cockpit · perseguição · cinema)</td></tr>
+          <tr><td>Arrastar · roda</td><td>Olhar ao redor · zoom (R recentra)</td></tr>
+          <tr><td><kbd>Espaço</kbd></td><td>Pausar</td></tr>
+          <tr><td><kbd>Esc</kbd> · <kbd>H</kbd></td><td>Pausar · ajuda (controles)</td></tr>
+        </table>
+      </div>
+      <div class="setGroup">
+        <h3>Toque</h3>
+        <table>
+          <tr><td>Manche esquerdo</td><td>Arfagem e rolagem · leme na barra acima</td></tr>
+          <tr><td>Acelerador</td><td>Arraste a faixa · TURBO segura o pós-combustor</td></tr>
+          <tr><td>FOGO (segurar)</td><td>Canhão</td></tr>
+          <tr><td>MÍSSIL · ALVO</td><td>Lançar míssil travado · trocar alvo</td></tr>
+          <tr><td>SINALIZ.</td><td>Desviar míssil inimigo</td></tr>
+          <tr><td>CÂM · TREM · AERO · RODA</td><td>Câmera · trem de pouso · freio aerodinâmico · freio das rodas</td></tr>
+          <tr><td>Lado direito</td><td>Arrastar para olhar ao redor · CENTRO recentra</td></tr>
+        </table>
+      </div>
+      <div class="setGroup">
+        <h3>Controle (gamepad)</h3>
+        <table>
+          <tr><td>Manche esquerdo</td><td>Voa</td></tr>
+          <tr><td>Manche direito</td><td>Olha ao redor</td></tr>
+          <tr><td>RT · LT</td><td>Canhão · turbo</td></tr>
+          <tr><td>A · B</td><td>Míssil · trocar alvo</td></tr>
+          <tr><td>X · Y</td><td>Sinalizador · câmera</td></tr>
+        </table>
+      </div>
+    </div>
     <p class="how"><b>Decolar:</b> acelerador a 100% (ou TURBO), puxe suave a ~150 kt e recolha o trem ao subir.<br><b>Pousar:</b> trem baixado abaixo de 300 kt, voe a 150–170 kt, mire duas vermelhas / duas brancas do PAPI, toque suave, motor no mínimo + freio.<br><b>Assistência:</b> Desligada = física pura · Baixa = estabilização leve · Alta = recuperação fácil.<br>Parar na pista ou no pátio com o motor no mínimo repara os danos. KT = nós, FT = pés, NM = milhas náuticas, PC = pós-combustor.</p>
     <button class="back go">VOLTAR</button>
   </div>
 </section>
 
+<!-- ================= PAUSA ================= -->
 <section id="pause" class="screen" hidden aria-labelledby="pauseTitle">
   <div class="panel stack">
+    <p class="eyebrow">Sistema em espera</p>
     <h2 id="pauseTitle">PAUSADO</h2>
-    <button id="btnResume" class="go">CONTINUAR</button>
+    <p id="pauseContext" class="ctxLine"></p>
+    <button id="btnResume" class="go">CONTINUAR<small>voltar ao voo</small></button>
     <button id="btnRestart">Reiniciar voo</button>
-    <button id="btnPauseSettings">Ajustes</button>
-    <button id="btnPauseControls">Controles</button>
+    <div class="row"><button id="btnPauseSettings">Ajustes</button><button id="btnPauseControls">Controles</button></div>
     <button id="btnFault">Treino de falha: danificar um sistema</button>
-    <button id="btnMain">Menu principal</button>
+    <button id="btnMain" class="ghostDanger">Menu principal</button>
   </div>
 </section>
 
+<!-- ================= AERONAVE PERDIDA ================= -->
 <section id="crash" class="screen" hidden aria-labelledby="crashTitle">
   <div class="panel stack">
-    <h2 id="crashTitle" style="color:#ff6257">AERONAVE PERDIDA</h2>
+    <p class="eyebrow danger">Alerta · fim de voo</p>
+    <h2 id="crashTitle" style="color:var(--danger)">AERONAVE PERDIDA</h2>
     <p id="crashReason"></p>
-    <button id="btnCrashRestart" class="go">VOAR DE NOVO</button>
+    <p id="crashContext" class="ctxLine"></p>
+    <button id="btnCrashRestart" class="go">VOAR DE NOVO<small>a esquadrilha não desiste de você</small></button>
     <button id="btnCrashMain">Menu principal</button>
   </div>
 </section>
 
+<!-- ================= RESULTADO ================= -->
 <section id="result" class="screen" hidden aria-labelledby="resultTitle">
-  <div class="panel stack">
+  <div class="panel">
+    <p class="eyebrow">Relatório pós-missão</p>
     <h2 id="resultTitle">MISSÃO CUMPRIDA</h2>
-    <p id="resultBody" style="font-size:14px;line-height:1.7"></p>
-    <button id="btnNextMission" class="go">PRÓXIMA MISSÃO</button>
-    <button id="btnRetryMission">Repetir missão</button>
-    <button id="btnResultFree">Voo livre</button>
-    <button id="btnResultMain">Menu principal</button>
+    <div id="resultBody"></div>
+    <button id="btnNextMission" class="go">PRÓXIMA MISSÃO<small>seguir na campanha</small></button>
+    <div class="row"><button id="btnRetryMission">Repetir missão</button><button id="btnResultFree">Voo livre</button></div>
+    <div class="row"><button id="btnResultMain">Menu principal</button></div>
   </div>
 </section>
 
-<style>
-#top{position:fixed;z-index:3;left:calc(10px + var(--sal));right:calc(10px + var(--sar));top:calc(8px + var(--sat));display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;gap:8px}
-#top>div{display:flex;gap:6px;pointer-events:auto}
-#top button{min-width:46px;min-height:42px;font-size:11px;letter-spacing:.08em;padding:0 9px}
-#top button.on,#btnBrake.on{border-color:var(--ok);color:var(--ok)}
-/* Touch mode: keep pause/full, hide desktop CAM/GEAR/SPD BRK (thumb cluster owns them) */
-body.touch-controls #topDesktopOps{display:none}
-#mission{position:fixed;z-index:3;left:calc(10px + var(--sal));top:calc(56px + var(--sat));font-size:12px;max-width:min(230px,28vw);background:rgba(7,11,16,.55);border-left:2px solid var(--accent);padding:4px 8px;pointer-events:none}
-#toast{position:fixed;z-index:4;left:50%;top:31%;transform:translate(-50%,0);background:rgba(7,11,16,.78);border:1px solid var(--line);padding:6px 14px;font-size:13px;text-align:center;width:max-content;max-width:80vw;opacity:0;transition:opacity .2s;pointer-events:none}
-#toast.show{opacity:1}
-#flash{position:fixed;inset:0;z-index:2;pointer-events:none;box-shadow:inset 0 0 120px 30px #ff2a1c;opacity:0}
-#flash.go{animation:hit .7s ease-out}@keyframes hit{from{opacity:.85}to{opacity:0}}
-</style>
+<!-- ================= UI DE VOO ================= -->
 <div id="flash"></div>
 <div id="flightui" hidden>
   <div id="top">
@@ -222,90 +789,6 @@ body.touch-controls #topDesktopOps{display:none}
 </div>
 <div id="toast" role="status"></div>
 
-<style>
-/* ===== Cycle 3 mobile layout (landscape-first, refined feedback) ===== */
-#touch{position:fixed;z-index:3;inset:0;pointer-events:none}
-#touch>*{position:absolute;pointer-events:auto;touch-action:none}
-/* LEFT — large flight stick */
-#stick{
-  left:calc(14px + var(--sal));bottom:calc(14px + var(--sab));
-  width:min(168px,42vh);aspect-ratio:1;border-radius:50%;
-  border:2px solid rgba(200,220,240,.38);background:rgba(6,12,18,.34);
-  box-shadow:inset 0 0 22px rgba(0,0,0,.32);
-}
-#knob{
-  position:absolute;left:32%;top:32%;width:36%;height:36%;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#f2f7ff,#8ea3b4 70%,#5a6d7c);
-  border:2px solid #fff;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.45);
-  transition:transform .02s linear;
-}
-/* LEFT — throttle strip above stick area offset */
-#throttle{
-  left:calc(14px + var(--sal) + min(168px,42vh) + 10px);
-  bottom:calc(14px + var(--sab));
-  width:48px;height:min(190px,46vh);
-  border:1.5px solid rgba(200,220,240,.4);background:rgba(6,12,18,.45);border-radius:10px;
-}
-#thrFill{position:absolute;left:4px;right:4px;bottom:4px;border-radius:6px;
-  background:linear-gradient(#ffb02e 0%,#5fe39a 40%,rgba(95,227,154,.35) 100%);pointer-events:none}
-#throttle i{position:absolute;left:0;right:0;bottom:85%;border-top:1px dashed var(--accent);pointer-events:none}
-#thrText{position:absolute;width:100%;top:-20px;text-align:center;font:700 11px ui-monospace,monospace;
-  text-shadow:0 1px 3px #000;pointer-events:none;letter-spacing:.04em}
-#btnBoost{
-  left:calc(14px + var(--sal) + min(168px,42vh) + 10px);
-  bottom:calc(14px + var(--sab) + min(190px,46vh) + 8px);
-  width:48px;min-height:48px;border-radius:10px;font:700 10px system-ui,sans-serif;letter-spacing:.06em;
-  background:rgba(40,18,8,.75);border:1.5px solid rgba(255,176,46,.55);color:#ffb02e;
-}
-#btnBoost.on,#btnBoost.pressed{background:rgba(255,176,46,.35);box-shadow:0 0 14px rgba(255,176,46,.5)}
-/* Subtle rudder (optional precision) */
-#rudder{
-  left:calc(14px + var(--sal));bottom:calc(14px + var(--sab) + min(168px,42vh) + 8px);
-  width:min(168px,42vh);height:40px;border-radius:20px;
-  border:1.5px solid rgba(200,220,240,.3);background:rgba(6,12,18,.3);
-}
-#rudderKnob{position:absolute;left:50%;top:3px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
-  background:rgba(230,240,250,.5);border:2px solid #fff;pointer-events:none}
-#rudder span{position:absolute;inset:0;display:flex;justify-content:space-between;align-items:center;
-  padding:0 12px;font-size:9px;color:var(--dim);pointer-events:none;letter-spacing:.08em}
-/* RIGHT — look zone (full right half, transparent) */
-#lookZone{
-  right:0;top:0;bottom:0;width:48%;
-  pointer-events:auto;touch-action:none;background:transparent;
-}
-/* RIGHT — combat + utility cluster */
-#combatCluster{
-  right:calc(12px + var(--sar));bottom:calc(14px + var(--sab));
-  display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:auto;
-}
-#btnFire{
-  width:72px;height:72px;border-radius:50%;font:800 13px system-ui,sans-serif;letter-spacing:.08em;
-  background:radial-gradient(circle at 40% 35%,#ff6a4a,#a81818 70%);
-  border:2px solid rgba(255,200,180,.7);color:#fff;box-shadow:0 4px 16px rgba(180,20,10,.45);
-}
-#btnFire.pressed{transform:scale(.93);filter:brightness(1.25);box-shadow:0 2px 10px rgba(180,20,10,.55)}
-#btnSecondary,#btnTarget,#btnFlare{
-  width:52px;height:52px;border-radius:50%;font:700 10px system-ui,sans-serif;
-  background:rgba(20,40,60,.78);border:1.5px solid rgba(140,180,210,.48);color:#cfe6ff;
-}
-#btnSecondary.pressed,#btnTarget.pressed,#btnFlare.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
-#utilRow{display:flex;gap:8px}
-#utilRow button,#btnBrake{
-  min-width:52px;min-height:44px;padding:0 8px;border-radius:10px;font:700 10px system-ui,sans-serif;
-  letter-spacing:.05em;background:rgba(10,18,28,.7);border:1.5px solid rgba(200,220,240,.36);color:#e6eef5;
-  transition:background .08s,border-color .08s,transform .08s;
-}
-#utilRow button.on,#btnBrake.on{border-color:var(--ok);color:var(--ok)}
-#utilRow button.pressed,#btnBrake.pressed{background:rgba(255,255,255,.14);transform:scale(.96)}
-/* Portrait fallback — stack carefully */
-.portrait #stick{width:min(140px,36vw);left:calc(10px + var(--sal));bottom:calc(10px + var(--sab))}
-.portrait #throttle{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);height:min(150px,38vh);width:42px}
-.portrait #btnBoost{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);bottom:calc(10px + var(--sab) + min(150px,38vh) + 6px)}
-.portrait #rudder{display:none}
-.portrait #lookZone{width:55%}
-.portrait #combatCluster{bottom:calc(10px + var(--sab));right:calc(8px + var(--sar))}
-.portrait #btnFire{width:60px;height:60px}
-</style>
 <div id="touch" hidden>
   <div id="lookZone" role="group" aria-label="Olhar ao redor"></div>
   <div id="stick" role="group" aria-label="Manche de voo"><div id="knob"></div></div>
@@ -327,85 +810,8 @@ body.touch-controls #topDesktopOps{display:none}
   </div>
 </div>
 
-<style>
-#rotate{position:fixed;z-index:4;left:50%;transform:translateX(-50%);bottom:calc(300px + var(--sab));display:none;background:rgba(7,11,16,.85);border:1px solid var(--accent);padding:8px 14px;font-size:13px;width:max-content;max-width:88vw;text-align:center;pointer-events:none}
-.portrait #flightui:not([hidden]) ~ #rotate{display:block}
-.portrait #menu .panel{margin:auto auto 0;max-height:72%;overflow:auto}
-@media (max-height:520px){
-  h1{font-size:25px}h1 em{display:inline;margin-left:8px}.tag{margin:2px 0 6px}.panel{padding:10px 14px}
-}
-</style>
-<div id="rotate">Vire o celular deitado para o cockpit completo</div>
+<div id="rotate">↻ VIRE O CELULAR DEITADO PARA O COCKPIT COMPLETO</div>
 
-
-<style>
-/* ===== Beta final: menu reform (visual only; controls/rules untouched) ===== */
-.panel{
-  background:linear-gradient(165deg,rgba(16,26,38,.92),rgba(7,12,18,.88));
-  border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.5);
-  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
-  max-height:calc(100dvh - 28px - var(--sat) - var(--sab));overflow:auto;
-  scrollbar-width:thin;
-}
-.panel.wide{width:min(780px,96vw)}
-.menuHead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.betaBadge{flex:none;margin-top:4px;padding:3px 8px;border:1px solid var(--accent);
-  border-radius:999px;color:var(--accent);font-size:10px;font-weight:800;letter-spacing:.14em}
-.secLabel{margin:10px 0 5px;color:var(--dim);font-size:10px;font-weight:800;letter-spacing:.18em}
-button{border-radius:10px;transition:background .12s,border-color .12s,transform .08s}
-button:active{transform:scale(.98)}
-.planes button,.row button{position:relative}
-.planes button[aria-pressed=true]::after,#modeRow button[aria-pressed=true]::after{
-  content:"✓";position:absolute;top:4px;right:8px;color:var(--accent);font-weight:800}
-.go{border-radius:10px;box-shadow:0 6px 18px rgba(255,176,46,.25)}
-.opt{min-height:48px;font-size:14px}
-.opt select{min-height:40px;border-radius:8px}
-.opt input[type=checkbox]{width:26px;height:26px;flex:none}
-.opt input[type=range]{flex:1;min-width:90px;height:32px}
-.optGrid{display:grid;grid-template-columns:1fr;column-gap:26px}
-#mission{white-space:pre-line;font-size:12.5px;max-width:min(300px,34vw);
-  border-radius:0 8px 8px 0;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
-#toast{max-width:min(560px,86vw);font-size:14px;border-radius:8px}
-#top button{min-width:52px;min-height:48px}
-#btnSecondary,#btnTarget{font-size:11px}
-#utilRow button,#btnBrake{font-size:11px;min-height:48px}
-#btnBoost{font-size:11px}
-@media (min-width:700px){
-  .optGrid{grid-template-columns:1fr 1fr}
-  #controls table{display:block}
-  #controls tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:26px}
-  #controls tr{display:grid;grid-template-columns:104px 1fr}
-  #controls .how{columns:2;column-gap:26px}
-}
-/* Landscape phones (the target): everything reachable, CTA always visible,
-   aircraft comparison kept, touch targets stay >= 44-48px. */
-@media (orientation:landscape) and (max-height:540px){
-  .screen{padding:calc(8px + var(--sat)) calc(12px + var(--sar)) calc(8px + var(--sab)) calc(12px + var(--sal))}
-  .panel{padding:12px 16px;max-height:calc(100dvh - 16px - var(--sat) - var(--sab))}
-  #menu .panel{width:min(460px,58vw)}
-  h1{font-size:24px}h1 em{display:inline;margin-left:8px}
-  h2{font-size:19px;margin-bottom:8px}
-  .tag{margin:2px 0 4px;font-size:10px}
-  .secLabel{margin:7px 0 4px}
-  #planeInfo{display:block;font-size:12px;margin:6px 0 2px}
-  #planeStats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:2px 0}
-  .stat{grid-template-columns:1fr;gap:3px;font-size:10px}
-  .planes button{min-height:48px;padding:6px 10px}
-  .row{margin-top:6px}.row button{min-height:46px}
-  .go{min-height:48px;margin-top:8px}
-  /* CTA sticks to the panel bottom while the menu scrolls (display:contents
-     makes the panel its containing block; [hidden] still wins). */
-  #freeBox,#missionBox{display:contents}
-  #menu .go,#settings .go,#controls .go{position:sticky;bottom:0;z-index:1}
-  .stack button{min-height:46px;margin-top:6px}
-  #missionInfo{font-size:12px;margin:6px 0 2px}
-  .opt{min-height:44px;font-size:13px}
-  table{font-size:12.5px}td{padding:3px 6px}
-  .how{font-size:12.5px;margin-top:8px}
-}
-.portrait #menu .panel{margin:auto auto 0;max-height:calc(100dvh - 24px - var(--sat) - var(--sab));width:100%}
-.portrait #rotate{bottom:auto;top:calc(64px + var(--sat))}
-</style>
 <script src="js/math.js"></script>
 <script src="js/gl.js"></script>
 <script src="js/aircraft.js"></script>

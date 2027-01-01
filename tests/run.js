@@ -891,6 +891,73 @@ shared.game.settings.difficulty = 'normal';
   game.toMenu();
 }
 
+// ------------------------------------------------- Operação Interface
+{
+  const { game, sandbox } = shared;
+  // IDs únicos e hooks preservados.
+  const ids = [...indexHtml.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+  eq('interface: ids únicos', new Set(ids).size, ids.length);
+  for (const id of ['menu','briefing','pilot','settings','controls','pause',
+    'crash','result','missionList','paintChips','selPaint','selDifficulty'])
+    check(`interface: #${id} presente`, ids.includes(id));
+  // Ajustes agrupados em categorias, todos os data-set preservados.
+  for (const cat of ['Gráficos','Áudio','Controles','Assistência e acessibilidade'])
+    check(`interface: categoria ${cat}`, indexHtml.includes('<h3>' + cat + '</h3>'));
+  const dataSets = [...indexHtml.matchAll(/data-set="([^"]+)"/g)].map(m => m[1]);
+  eq('interface: 15 ajustes preservados', dataSets.length, 15);
+  // Briefing completo das seis missões.
+  game.progress.unlocked = 6;
+  const missions = vm.runInContext('MISSIONS', sandbox);
+  for (const m of missions) {
+    game.openBriefing(m.id);
+    const bb = sandbox.document.getElementById('briefingBody').innerHTML;
+    check(`interface: briefing ${m.id} objetivo`, /Objetivo principal/.test(bb));
+    check(`interface: briefing ${m.id} hostis`, /Hostis esperados/.test(bb));
+    check(`interface: briefing ${m.id} recursos`, /Recursos/.test(bb) && /45 s/.test(bb));
+  }
+  game.toMenu();
+  // HUD desenha nos tamanhos-alvo sem texto fora da tela.
+  game.pickAircraft('vanta');
+  game.startMission('waves');
+  frames(game, 30);
+  const texts = [];
+  const rec = new Proxy({}, {
+    get(t, k) {
+      if (k === 'fillText') return (txt, x, y) => texts.push([String(txt), x, y]);
+      if (k === 'measureText') return () => ({ width: 10 });
+      if (k === 'createLinearGradient' || k === 'createRadialGradient')
+        return () => ({ addColorStop() {} });
+      return () => {};
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const realG = game.hud.g;
+  game.hud.g = rec;
+  for (const [w, h] of [[780, 360], [360, 780], [1280, 720], [1920, 1080]]) {
+    texts.length = 0;
+    game.hud.resize(w, h);
+    game.hud.draw(game.flight, game.cam, game.warnings(game.flight),
+      game.world, game.combat);
+    const joined = texts.map(t => t[0]).join('|');
+    for (const label of ['RADAR', 'ALVO', 'VELOCIDADE', 'ALTITUDE', 'CANHÃO', 'MÍSSEIS'])
+      check(`interface: HUD ${w}x${h} mostra ${label}`, joined.includes(label));
+    check(`interface: HUD ${w}x${h} sem texto fora da tela`,
+      texts.every(([, x, y]) => x >= -2 && x <= w + 2 && y >= -2 && y <= h + 2),
+      JSON.stringify(texts.filter(([, x, y]) => x < -2 || x > w + 2 || y < -2 || y > h + 2).slice(0, 3)));
+  }
+  // Voo livre sem hostis: camada de combate escondida.
+  game.hud.g = rec;
+  game.startFlight('air');
+  frames(game, 10);
+  texts.length = 0;
+  game.hud.resize(780, 360);
+  game.hud.draw(game.flight, game.cam, game.warnings(game.flight),
+    game.world, game.combat);
+  check('interface: voo livre sem radar', !texts.some(t => t[0] === 'RADAR'));
+  game.hud.g = realG;
+  game.toMenu();
+}
+
 // ------------------------------------------------------------------- pt-BR
 {
   const banned = [
