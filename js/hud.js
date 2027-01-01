@@ -95,7 +95,13 @@ class Hud{
     this._drawHeading(g,hdg,u,C,cx,hy,text,line);
 
     // ─── Speed (left) / altitude (right): bare numbers, no boxes ───
-    const sideOff=w*0.19;
+    // On narrow landscape phones the speed readout must stay clear of the
+    // thumb column on the left (stick width + throttle, see index.html).
+    let sideOff=w*0.19;
+    if(w>h&&document.body.classList.contains('touch-controls')){
+      const thumbs=this.insets.left+72+Math.min(150,h*0.42);
+      sideOff=clamp(cx-thumbs-30,70,sideOff);
+    }
     this._drawSpeed(g,kt,cx-sideOff,cy,u,C,text,f);
     this._drawAlt(g,ft,aglFt,cx+sideOff,cy,u,C,text,f);
 
@@ -108,7 +114,9 @@ class Hud{
       this._drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now);
 
     // ─── One alert at a time, upper-centre, by priority ───
-    this._drawAlert(g,f,warnings,combat,u,C,cx,hy+34*u,text,line,now);
+    // Kept clear of the DOM objective line (up to three lines from 50px).
+    this._drawAlert(g,f,warnings,combat,u,C,cx,
+      Math.max(hy+34*u,this.insets.top+112),text,line,now);
 
     // ─── Landing slope cue (only when relevant; logic unchanged) ───
     if(view.cockpit){

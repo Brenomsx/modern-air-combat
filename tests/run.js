@@ -1134,6 +1134,28 @@ shared.game.settings.difficulty = 'normal';
   game.resize();game.toMenu();
 }
 
+// --------------------------------------- polish regressions (debrief, toasts)
+{
+  const { game, sandbox } = newGame();
+  const label = vm.runInContext('timelineLabel', sandbox);
+  game.startMission(vm.runInContext('MISSIONS[0].id', sandbox));
+  const c = game.combat;
+  for (const e of [...c.aliveEnemies()]) { e.lastHitAt = c.time; c.killEnemy(e, 'player'); }
+  const lines = c.summary().timeline.map(label).filter(x => x !== null);
+  check('debrief has readable lines', lines.length > 0);
+  check('debrief never prints undefined', lines.every(x => !/undefined|null|NaN/.test(x)), lines.join(' | '));
+  eq('debrief skips lock noise', label({ type: 'lock' }), null);
+  eq('debrief names a player kill', label({ type: 'kill', callsign: 'Lobo 1', score: 1000 }), 'Lobo 1 abatido');
+
+  game.toast('velho 1', 5); game.toast('velho 2', 5);
+  game.startFlight('air');
+  const toast = sandbox.document.getElementById('toast');
+  check('new sortie starts with its own message', toast.textContent.startsWith('Início no ar'), toast.textContent);
+  eq('no stale toasts queued', game._toastQ.length, 0);
+  game.toMenu();
+  check('first-flight achievement is shown on menu exit', /Conquista/.test(toast.textContent), toast.textContent);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');
