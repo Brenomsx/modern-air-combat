@@ -35,6 +35,10 @@ const ADAPT_LADDER=[
   {scale:0.55,trees:false,puffMul:0.35,particleCap:180,perfCap:3}
 ];
 function adaptStep(st,frameMs,dt,targetFps){
+  // frameMs é o intervalo do rAF, não o tempo de trabalho: com vsync de
+  // 60 Hz ele estaciona perto de 16,7 ms mesmo com folga, então subir
+  // precisa aceitar "cumprindo o alvo" de forma sustentada. Exigir
+  // budget*0.82 (13,67 ms) era inalcançável a 60 Hz e virava catraca.
   const budget=1000/(targetFps||60);
   st.ema=st.ema==null?frameMs:st.ema+(frameMs-st.ema)*0.06;
   if(frameMs>st.p95)st.p95+=(frameMs-st.p95)*0.2;else st.p95+=(frameMs-st.p95)*0.02;
@@ -44,12 +48,20 @@ function adaptStep(st,frameMs,dt,targetFps){
     if(st.bad>2.5&&st.cool<=0&&st.level<ADAPT_LADDER.length-1){
       st.level++;st.bad=0;st.cool=4;st.p95=budget;return 'down';
     }
-  }else if(st.ema<budget*0.82&&st.p95<budget*1.1){
+  }else if(st.ema<=budget*1.05&&st.p95<=budget*1.18){
+    // No alvo de forma sustentada: sobe um degrau após 9 s, com cooldown
+    // maior que o da descida para não oscilar.
     st.good=(st.good||0)+dt;st.bad=0;
     if(st.good>9&&st.cool<=0&&st.level>0){
       st.level--;st.good=0;st.cool=6;return 'up';
     }
-  }else{st.bad=Math.max(0,(st.bad||0)-dt*0.5);st.good=0;}
+  }else{
+    // Zona morta: a evidência de folga decai (1,5x) em vez de zerar, para
+    // um quadro perdido isolado não apagar segundos de folga real; sob
+    // pressão de verdade o ramo de descida acima zera o contador.
+    st.bad=Math.max(0,(st.bad||0)-dt*0.5);
+    st.good=Math.max(0,(st.good||0)-dt*1.5);
+  }
   return null;
 }
 const $=id=>document.getElementById(id);

@@ -964,6 +964,43 @@ shared.game.settings.difficulty = 'normal';
   const st3={level:0,ema:null,p95:16.7,bad:0,good:0,cool:0};
   for(let i=0;i<600;i++)adaptStep(st3,16.7,1/60,60);
   eq('skyline adaptativo estável a 60fps', st3.level,0);
+  // Recuperação no vsync real de 60 Hz: intervalos de 16,7 ms cumprem o
+  // alvo e precisam subir (o limiar antigo budget*0.82 nunca disparava).
+  const st60={level:3,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=0;i<3600;i++)adaptStep(st60,16.7,1/60,60); // 60 s perfeitos
+  check('adaptativo recupera a 16,7ms alvo 60', st60.level<3,'nível '+st60.level);
+  check('adaptativo sobe mais de um degrau com folga 60Hz', st60.level<=1,'nível '+st60.level);
+  // Jitter realista: 1 quadro perdido (33,3 ms) por segundo não pode
+  // apagar a evidência de folga e travar a recuperação para sempre.
+  const stJit={level:3,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=1;i<=60*180;i++){
+    const ms=i%60===0?33.3:16.7;
+    adaptStep(stJit,ms,ms/1000,60);
+  }
+  check('adaptativo recupera com 1 quadro perdido/s', stJit.level<3,'nível '+stJit.level);
+  // Limítrofe: 18 ms constantes (~55 fps) não cumprem o alvo e não sobem.
+  const stEdge={level:2,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=0;i<3600;i++)adaptStep(stEdge,18,18/1000,60);
+  eq('adaptativo não sobe a 18ms constantes', stEdge.level,2);
+  // Anti-oscilação: blocos de 15 s bons / 5 s ruins podem mover o nível,
+  // mas nunca em ciclo curto (mudanças sempre espaçadas).
+  const stOsc={level:2,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  let oscT=0,oscLast=null,oscMinGap=Infinity,oscChanges=0;
+  while(oscT<240){
+    const ms=(oscT%20)<15?16.7:33;
+    if(adaptStep(stOsc,ms,ms/1000,60)){
+      if(oscLast!=null)oscMinGap=Math.min(oscMinGap,oscT-oscLast);
+      oscLast=oscT;oscChanges++;
+    }
+    oscT+=ms/1000;
+  }
+  check('adaptativo sem oscilação em ciclo curto',
+    oscChanges>0&&oscMinGap>=6,
+    'mudanças '+oscChanges+' menor intervalo '+oscMinGap.toFixed(1)+'s');
+  // Alvo 30 continua recuperando a partir de nível intermediário.
+  const st30={level:2,ema:null,p95:16.7,bad:0,good:0,cool:0};
+  for(let i=0;i<1200;i++)adaptStep(st30,16.7,1/60,30);
+  check('adaptativo alvo 30 não regride', st30.level<2,'nível '+st30.level);
   // Ambiente/clima
   for(const k of ['dawn','day','golden','dusk','overcast','storm','night']){
     const e=envFor(k,{fog:3.8e-5});
