@@ -1134,6 +1134,72 @@ shared.game.settings.difficulty = 'normal';
   game.resize();game.toMenu();
 }
 
+// --------------------------------------- polish regressions (debrief, toasts)
+{
+  const { game, sandbox } = newGame();
+  const label = vm.runInContext('timelineLabel', sandbox);
+  game.startMission(vm.runInContext('MISSIONS[0].id', sandbox));
+  const c = game.combat;
+  for (const e of [...c.aliveEnemies()]) { e.lastHitAt = c.time; c.killEnemy(e, 'player'); }
+  const lines = c.summary().timeline.map(label).filter(x => x !== null);
+  check('debrief has readable lines', lines.length > 0);
+  check('debrief never prints undefined', lines.every(x => !/undefined|null|NaN/.test(x)), lines.join(' | '));
+  eq('debrief skips lock noise', label({ type: 'lock' }), null);
+  eq('debrief names a player kill', label({ type: 'kill', callsign: 'Lobo 1', score: 1000 }), 'Lobo 1 abatido');
+
+  game.toast('velho 1', 5); game.toast('velho 2', 5);
+  game.startFlight('air');
+  const toast = sandbox.document.getElementById('toast');
+  check('new sortie starts with its own message', toast.textContent.startsWith('Início no ar'), toast.textContent);
+  eq('no stale toasts queued', game._toastQ.length, 0);
+  game.toMenu();
+  check('first-flight achievement is shown on menu exit', /Conquista/.test(toast.textContent), toast.textContent);
+}
+
+// --------------------------------------- background app must go silent
+{
+  const { sandbox } = newGame();
+  const Sound = vm.runInContext('Sound', sandbox);
+  const snd = new Sound();
+  snd.setHidden(true); // no context yet: must not throw
+  const calls = [];
+  snd.ctx = { suspend: () => { calls.push('suspend'); return Promise.resolve(); },
+    resume: () => { calls.push('resume'); return Promise.resolve(); } };
+  snd.setHidden(true); snd.setHidden(false);
+  eq('hidden suspends audio, visible resumes it', calls.join(), 'suspend,resume');
+}
+
+// --------------------------------- ajustes visuais pós-consolidação (4 pontos)
+{
+  const hudSrc=fs.readFileSync(path.join(ROOT,'js/hud.js'),'utf8');
+  // 1) Rumo: cardinal mais próximo fica fora do número central.
+  //    Número 17u mono ~15.3u de meia-largura; cardinal a 14°*1.9u=26.6u
+  //    do centro, meia-largura ~9u -> borda interna 17.6u > 15.3u.
+  check('ajuste rumo cardinal afastado', hudSrc.includes('ad<14')&&hudSrc.includes('delta*1.9*u'));
+  check('ajuste rumo sem sobreposição', 14*1.9-9>17*0.6*3/2);
+  // 2) Horizonte/pitch em cena escura: alfa maior que o dim antigo (.55).
+  const alphaOf=name=>{const m=hudSrc.match(new RegExp(name+":'rgba\\([^)]*,\\.([0-9]+)\\)'"));
+    return m?+('0.'+m[1]):0;};
+  check('ajuste pitch ladder contraste', alphaOf('ladder')>0.55);
+  check('ajuste horizonte contraste', alphaOf('horizon')>0.85);
+  check('ajuste horizonte sem painel', !/fillRect[^\n]*horizon/i.test(hudSrc));
+  // 3) Touch esquerdo: respiros manche×leme, manche×acelerador, acelerador×TURBO.
+  const cssNum=re=>{const m=indexHtml.match(re);return m?+m[1]:NaN;};
+  const rudderGap=cssNum(/#rudder\{[^}]*bottom:calc\((\d+)px/) - 16; // sobre o manche (bottom 16)
+  const thrGap=cssNum(/#throttle\{left:calc\((\d+)px/) - 16;        // ao lado do manche (left 16)
+  const boostGap=cssNum(/#btnBoost\{[^}]*bottom:calc\((\d+)px/) - 16; // acima do acelerador
+  check('ajuste respiro manche-leme >=20px', rudderGap>=20, String(rudderGap));
+  check('ajuste respiro manche-acelerador >=24px', thrGap>=24, String(thrGap));
+  check('ajuste respiro acelerador-TURBO >=32px', boostGap>=32, String(boostGap));
+  // 4) Cluster direito: contraste padronizado e rótulo CHAMA em pt-BR.
+  check('ajuste botão CHAMA', indexHtml.includes('>CHAMA</button>'));
+  check('ajuste sem SINALIZ. na interface', !indexHtml.includes('SINALIZ.')&&!hudSrc.includes('SINALIZ.'));
+  check('ajuste HUD CHAMAS', hudSrc.includes("'CHAMAS '"));
+  const secBg=(indexHtml.match(/background:rgba\(5,12,18,\.38\);border:1px solid rgba\(190,220,238,\.5\)/g)||[]).length;
+  check('ajuste contraste secundários padronizado', secBg>=2, String(secBg));
+}
+
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');

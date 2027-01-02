@@ -12,7 +12,9 @@ const HUD_C={
   prim:'#eef6ff',                    // near-white primary
   accent:'#8fd8ff',                  // light cyan: selection / information
   dim:'rgba(198,226,248,.55)',
-  soft:'rgba(214,236,252,.78)',
+  soft:'rgba(214,236,252,.85)',
+  ladder:'rgba(214,236,252,.74)',  // pitch ladder: legível em cena escura
+  horizon:'rgba(238,246,255,.94)', // horizon line, sem caixa/painel
   caut:'#ffb84d',                    // amber: caution only
   warn:'#ff5546',                    // red: real danger only
   enemy:'rgba(255,96,82,.72)',
@@ -95,7 +97,13 @@ class Hud{
     this._drawHeading(g,hdg,u,C,cx,hy,text,line);
 
     // ─── Speed (left) / altitude (right): bare numbers, no boxes ───
-    const sideOff=w*0.19;
+    // On narrow landscape phones the speed readout must stay clear of the
+    // thumb column on the left (stick width + throttle, see index.html).
+    let sideOff=w*0.19;
+    if(w>h&&document.body.classList.contains('touch-controls')){
+      const thumbs=this.insets.left+84+Math.min(150,h*0.42);
+      sideOff=clamp(cx-thumbs-30,70,sideOff);
+    }
     this._drawSpeed(g,kt,cx-sideOff,cy,u,C,text,f);
     this._drawAlt(g,ft,aglFt,cx+sideOff,cy,u,C,text,f);
 
@@ -108,7 +116,9 @@ class Hud{
       this._drawCombat(g,f,view,combat,enemies,u,C,cx,cy,w,h,text,line,now);
 
     // ─── One alert at a time, upper-centre, by priority ───
-    this._drawAlert(g,f,warnings,combat,u,C,cx,hy+34*u,text,line,now);
+    // Kept clear of the DOM objective line (up to three lines from 50px).
+    this._drawAlert(g,f,warnings,combat,u,C,cx,
+      Math.max(hy+34*u,this.insets.top+112),text,line,now);
 
     // ─── Landing slope cue (only when relevant; logic unchanged) ───
     if(view.cockpit){
@@ -138,7 +148,7 @@ class Hud{
       g.save();
       const clipW=Math.min(w*0.44,380*u);
       g.beginPath();g.rect(cx-clipW/2,h*0.14,clipW,h*0.54);g.clip();
-      g.strokeStyle=C.dim;
+      g.strokeStyle=C.ladder;
       for(let p=-40;p<=40;p+=10){
         if(p===0)continue;
         for(const s of[-1,1]){
@@ -150,12 +160,12 @@ class Hud{
           line(a[0],a[1],b[0],b[1],1.1);
           g.setLineDash([]);
           if(p%20===0)
-            text(String(p),b[0]+s*11*u,b[1],10,s>0?'left':'right',C.dim,500);
+            text(String(p),b[0]+s*11*u,b[1],10,s>0?'left':'right',C.ladder,500);
         }
       }
       // Horizon, short.
       const ha=project(dirAt(e.psi-9*DEG,0)),hb=project(dirAt(e.psi+9*DEG,0));
-      if(ha&&hb){g.strokeStyle=C.soft;line(ha[0],ha[1],hb[0],hb[1],1.4);}
+      if(ha&&hb){g.strokeStyle=C.horizon;line(ha[0],ha[1],hb[0],hb[1],1.6);}
       g.restore();
     }
 
@@ -189,9 +199,9 @@ class Hud{
     for(const [deg,label] of HUD_CARDINALS){
       const delta=((deg-hdg+540)%360)-180;
       const ad=Math.abs(delta);
-      if(ad<8||ad>50)continue;
-      const alpha=(0.62*(1-ad/58)).toFixed(2);
-      text(label,cx+delta*1.15*u,hy,11,'center',
+      if(ad<14||ad>50)continue; // respiro: cardinal nunca sobre o número
+      const alpha=(0.62*(1-ad/62)).toFixed(2);
+      text(label,cx+delta*1.9*u,hy,11,'center',
         `rgba(198,226,248,${alpha})`,600,false,1);
     }
     g.strokeStyle=C.accent;
@@ -409,7 +419,7 @@ class Hud{
     const segs=[
       ['CANHÃO '+Math.floor(combat.cannonAmmo),heatCol],sep,
       ['MÍSSEIS '+dots,mslCol],sep,
-      ['SINALIZ. '+combat.flares,combat.flares>0?C.prim:C.warn]
+      ['CHAMAS '+combat.flares,combat.flares>0?C.prim:C.warn]
     ];
     if(combat.mission)segs.push(sep,[combat.score+' PTS',C.soft]);
 

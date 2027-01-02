@@ -20,7 +20,7 @@
 :root{
   --bg:#05090e;
   --text:#f2f6f9;
-  --dim:rgba(205,220,232,.62);
+  --dim:rgba(205,220,232,.8);
   --faint:rgba(205,220,232,.38);
   --accent:#8fd8ea;
   --amber:#ffb02e;
@@ -88,12 +88,12 @@ h2{font-size:clamp(30px,5.4vw,46px);font-weight:200;letter-spacing:.24em;line-he
   .opt-btn:hover::before,.stack button:hover::before,.go:hover::before,.back:hover::before{width:26px}
 }
 .opt-btn:active,.stack button:active,.go:active,.back:active{color:#fff}
-.go{color:#fff;font-size:24px}
+.go,.stack button.go{color:#fff;font-size:24px}
 .go::before{width:26px}
 .back{font-size:15px;letter-spacing:.3em;min-height:48px;margin-top:14px}
 .stack button{justify-content:flex-start}
-.col.center .stack button,.col.center .go{justify-content:center}
-.col.center .stack button::before,.col.center .go::before{display:none}
+.col.center.stack button,.col.center .go{justify-content:center;text-align:center}
+.col.center.stack button::before,.col.center .go::before{display:none}
 
 /* ============================================================
    MENU PRINCIPAL — título topo-esquerdo, coluna de opções,
@@ -148,7 +148,7 @@ h1 em{font-style:normal;color:var(--accent)}
 #missionList button::before{content:"";position:absolute;left:0;top:50%;width:0;height:1.5px;
   background:var(--accent);transform:translateY(-50%);transition:width .2s}
 #missionList button b,#missionList .m-name{font-size:17px;font-weight:300;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap}
-#missionList button span,#missionList .m-meta{font-size:11px;letter-spacing:.08em;color:var(--faint);text-align:right;white-space:nowrap}
+#missionList .m-meta{font-size:11px;letter-spacing:.08em;color:var(--faint);text-align:right;white-space:nowrap}
 @media (hover:hover){#missionList button:not(:disabled):hover{color:#fff;transform:translateX(6px)}}
 #missionList button[aria-pressed="true"],#missionList button.active{color:#fff}
 #missionList button[aria-pressed="true"]::before,#missionList button.active::before{width:12px}
@@ -241,7 +241,7 @@ h1 em{font-style:normal;color:var(--accent)}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
 td{padding:7px 10px 7px 0;border-bottom:1px solid rgba(190,220,238,.08);
   color:rgba(232,242,248,.86);vertical-align:top}
-td:first-child{color:var(--accent);white-space:nowrap;letter-spacing:.08em;padding-right:22px}
+td:first-child{color:var(--accent);letter-spacing:.08em;padding-right:22px}
 .how{font-size:13px;line-height:1.75;color:var(--dim);margin-top:18px;max-width:72ch}
 .how b{color:#fff;font-weight:600}
 
@@ -279,7 +279,7 @@ td:first-child{color:var(--accent);white-space:nowrap;letter-spacing:.08em;paddi
 #top button.on{border-color:rgba(143,216,234,.65);color:var(--accent)}
 body.touch-controls #topDesktopOps{display:none}
 #mission{position:fixed;z-index:3;left:50%;transform:translateX(-50%);
-  top:calc(16px + var(--sat));max-width:min(560px,52vw);text-align:center;pointer-events:none;
+  top:calc(54px + var(--sat));max-width:min(560px,52vw);text-align:center;pointer-events:none;
   font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:rgba(232,242,248,.82);
   white-space:pre-line;text-shadow:0 1px 10px rgba(0,0,0,.75)}
 #toast{position:fixed;z-index:4;left:50%;bottom:calc(30px + var(--sab));transform:translateX(-50%);
@@ -324,7 +324,7 @@ body.touch-controls #topDesktopOps{display:none}
   background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.85),rgba(160,190,212,.45) 72%);
   border:1px solid rgba(255,255,255,.65);pointer-events:none}
 /* leme discreto sobre o manche */
-#rudder{left:calc(16px + var(--sal));bottom:calc(24px + var(--sab) + min(150px,42vh));
+#rudder{left:calc(16px + var(--sal));bottom:calc(36px + var(--sab) + min(150px,42vh));
   width:min(150px,42vh);height:36px;border-radius:999px;
   border:1px solid rgba(200,225,242,.24);background:rgba(5,10,15,.14)}
 #rudderKnob{position:absolute;left:50%;top:4px;width:28px;height:28px;margin-left:-14px;border-radius:50%;
@@ -332,7 +332,7 @@ body.touch-controls #topDesktopOps{display:none}
 #rudder span{position:absolute;inset:0;display:flex;align-items:center;padding:0 14px;
   font-size:8.5px;letter-spacing:.3em;color:var(--faint);pointer-events:none}
 /* acelerador fino */
-#throttle{left:calc(28px + var(--sal) + min(150px,42vh));bottom:calc(16px + var(--sab));
+#throttle{left:calc(40px + var(--sal) + min(150px,42vh));bottom:calc(16px + var(--sab));
   width:44px;height:min(168px,47vh);border-radius:999px;
   border:1px solid rgba(200,225,242,.3);background:rgba(5,10,15,.18);overflow:visible}
 #thrFill{position:absolute;left:50%;transform:translateX(-50%);bottom:5px;width:4px;border-radius:2px;
@@ -341,7 +341,7 @@ body.touch-controls #topDesktopOps{display:none}
 #thrText{position:absolute;width:64px;left:50%;transform:translateX(-50%);top:-22px;text-align:center;
   font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;
   color:rgba(232,242,248,.9);text-shadow:0 1px 6px #000;pointer-events:none}
-#btnBoost{left:calc(28px + var(--sal) + min(150px,42vh));bottom:calc(24px + var(--sab) + min(168px,47vh));
+#btnBoost{left:calc(40px + var(--sal) + min(150px,42vh));bottom:calc(48px + var(--sab) + min(168px,47vh));
   width:44px;min-height:48px;border-radius:999px;text-align:center;
   font-size:9px;font-weight:700;letter-spacing:.14em;color:rgba(255,196,96,.85);
   background:rgba(5,10,15,.2);border:1px solid rgba(255,176,46,.4);transition:background .12s,color .12s}
@@ -359,17 +359,17 @@ body.touch-controls #topDesktopOps{display:none}
   border:1px solid rgba(255,190,170,.55);text-shadow:0 1px 8px rgba(0,0,0,.6);transition:transform .08s,background .08s}
 #btnFire.pressed,#btnFire.on{transform:scale(.93);background:radial-gradient(circle at 42% 36%,rgba(255,140,100,.75),rgba(200,30,20,.6) 72%)}
 #btnSecondary,#btnTarget,#btnFlare{width:52px;height:52px;border-radius:50%;text-align:center;
-  font-size:9.5px;font-weight:700;letter-spacing:.1em;color:rgba(214,236,248,.92);
-  background:rgba(5,12,18,.3);border:1px solid rgba(170,212,234,.38);
+  font-size:9.5px;font-weight:700;letter-spacing:.1em;color:rgba(232,242,248,.95);
+  background:rgba(5,12,18,.38);border:1px solid rgba(190,220,238,.5);
   text-shadow:0 1px 6px rgba(0,0,0,.7);transition:transform .08s,background .08s}
 #btnSecondary.pressed,#btnTarget.pressed,#btnFlare.pressed{background:rgba(120,190,225,.4);transform:scale(.94)}
 #btnBrake{grid-column:2;grid-row:3;width:72px;min-height:48px;border-radius:999px;text-align:center;
-  font-size:10px;font-weight:700;letter-spacing:.2em;color:rgba(232,242,248,.9);
-  background:rgba(5,12,18,.3);border:1px solid rgba(200,225,242,.32);transition:transform .08s,background .08s,color .08s}
+  font-size:10px;font-weight:700;letter-spacing:.2em;color:rgba(232,242,248,.95);
+  background:rgba(5,12,18,.38);border:1px solid rgba(190,220,238,.5);transition:transform .08s,background .08s,color .08s}
 #btnBrake.on{border-color:rgba(143,216,234,.7);color:var(--accent)}
 #btnBrake.pressed{background:rgba(255,255,255,.16);transform:scale(.96)}
 /* utilitários: linha discreta no topo direito */
-#utilRow{position:fixed;right:calc(12px + var(--sar));top:calc(64px + var(--sat));
+#utilRow{position:fixed;right:calc(12px + var(--sar));top:calc(10px + var(--sat));
   display:flex;gap:6px;pointer-events:auto}
 #utilRow button{min-width:48px;min-height:44px;padding:0 10px;border-radius:999px;text-align:center;
   font-size:9.5px;font-weight:700;letter-spacing:.16em;color:var(--dim);
@@ -432,12 +432,13 @@ body.touch-controls #topDesktopOps{display:none}
   #missionList .m-name{white-space:normal}
   .planeBtn b{font-size:21px}
   #mission{top:calc(118px + var(--sat));max-width:86vw}
-  #toast{max-width:64vw;bottom:calc(196px + var(--sab))}
+  #toast{max-width:64vw;bottom:calc(240px + var(--sab))}
+  #rotate{bottom:36%;background:none;padding-top:0;padding-bottom:0}
   #stick{width:min(132px,37vw);left:calc(12px + var(--sal));bottom:calc(12px + var(--sab))}
   #rudder{display:none}
-  #throttle{left:calc(22px + var(--sal) + min(132px,37vw));bottom:calc(12px + var(--sab));
+  #throttle{left:calc(30px + var(--sal) + min(132px,37vw));bottom:calc(12px + var(--sab));
     width:42px;height:min(148px,24vh)}
-  #btnBoost{left:calc(22px + var(--sal) + min(132px,37vw));bottom:calc(20px + var(--sab) + min(148px,24vh));width:42px}
+  #btnBoost{left:calc(30px + var(--sal) + min(132px,37vw));bottom:calc(44px + var(--sab) + min(148px,24vh));width:42px}
   #combatCluster{right:calc(10px + var(--sar));bottom:calc(12px + var(--sab));
     grid-template-columns:50px 66px;grid-template-rows:50px 50px 50px;gap:7px}
   #btnSecondary,#btnTarget,#btnFlare{width:50px;height:50px}
@@ -588,7 +589,7 @@ body.touch-controls #topDesktopOps{display:none}
       <tr><td>Esc · H</td><td>Pausar · ajuda (controles)</td></tr>
       <tr><td>Controle (gamepad)</td><td>Manche esquerdo voa · direito olha · RT canhão · LT turbo · A míssil · B alvo · X sinalizador · Y câmera</td></tr>
       <tr><td>Shift no máximo</td><td>Pós-combustor (TURBO)</td></tr>
-      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar · SINALIZ. desviar míssil</td></tr>
+      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar · CHAMA desviar míssil</td></tr>
     </table>
     <p class="how"><b>Decolar:</b> acelerador a 100% (ou TURBO), puxe suave a ~150 kt e recolha o trem ao subir.<br><b>Pousar:</b> trem baixado abaixo de 300 kt, voe a 150–170 kt, mire duas vermelhas / duas brancas do PAPI, toque suave, motor no mínimo + freio.<br><b>Assistência:</b> Desligada = física pura · Baixa = estabilização leve · Alta = recuperação fácil.<br>Parar na pista ou no pátio com o motor no mínimo repara os danos. KT = nós, FT = pés, NM = milhas náuticas, PC = pós-combustor.</p>
     <button class="back">Voltar</button>
@@ -657,7 +658,7 @@ body.touch-controls #topDesktopOps{display:none}
     </div>
     <button id="btnTarget" type="button" aria-label="Trocar alvo">ALVO</button>
     <button id="btnSecondary" type="button" aria-label="Lançar míssil">MÍSSIL</button>
-    <button id="btnFlare" type="button" aria-label="Sinalizadores">SINALIZ.</button>
+    <button id="btnFlare" type="button" aria-label="Lançar chamas (sinalizadores)">CHAMA</button>
     <button id="btnFire" type="button" aria-label="Canhão (segurar)">FOGO</button>
     <button id="btnBrake" type="button" aria-label="Freio das rodas (segurar)">RODA</button>
   </div>

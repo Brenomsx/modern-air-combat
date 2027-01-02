@@ -17,7 +17,7 @@ Aircraft keep mass, inertia, lift/drag, stall, engine damage, and asymmetric thr
 - **Enemy roles** (caçador, interceptador, ala, pesado, ás): distinct
   energy, burst, evasion (notch vs break, scissors), wingman station
   keeping and retreat thresholds on the same flight/damage model.
-- **Flares/countermeasures** (`J` / SINALIZ.): finite stock per aircraft
+- **Flares/countermeasures** (`J` / CHAMA): finite stock per aircraft
   (Kestrel 18, Vanta 30), decoy inbound missiles, effectiveness tracked.
 - **Pilot record:** rank, lifetime stats, history, 15 achievements and
   5 unlockable paints, migrated from the legacy save and sanitised
@@ -58,7 +58,7 @@ explained in the in-game controls screen.
 
 ### Missions
 
-Pick **MISSÃO** in the menu (briefing, difficulty and results in pt-BR).
+Pick **MISSÕES** in the menu (briefing, difficulty and results in pt-BR).
 Missions start airborne; free flight keeps runway/air starts. Progress,
 sequential unlocks and per-mission best scores are saved on the device.
 
@@ -125,6 +125,7 @@ Or open `index.html` directly (some browsers limit `file://` + WebGL).
 | **FOGO** | Cannon (hold) |
 | **MÍSSIL** | Launch guided missile (needs target lock) |
 | **ALVO** | Switch selected target |
+| **CHAMA** | Flares (decoy inbound missiles) |
 | **CÂM / TREM / AERO / CENTRO** | Camera, gear, speed brake, recenter look |
 | **RODA** | Wheel brakes (hold) |
 
@@ -143,6 +144,7 @@ Portrait mode works but landscape is recommended.
 | C | Camera cycle |
 | F (hold) | Cannon |
 | T | Launch missile (needs lock) |
+| J | Flares |
 | Tab | Switch target |
 | R | Recenter look |
 | Space / Esc | Pause |
@@ -181,8 +183,7 @@ modern_air_combat/
   frame pacing, visuals and audio on a physical Android (Galaxy S20 FE /
   Snapdragon 865 reference) must be verified by the player (`?perf=1` overlay).
 - Enemies use the player airframes with a red tint (no dedicated models yet).
-- Enemy missiles only on Difícil; no countermeasures (flares) — hard
-  evasion breaks the seeker track.
+- Enemy missiles only on Difícil (and from the finale ace).
 - Missions start airborne; take-off/landing remain in free flight.
 - Balance (AI accuracy, weapon damage, mission timers) is an initial pass
   and needs tuning by playing on device.

@@ -231,6 +231,29 @@ const MAX_ENEMIES=6,MAX_PROJECTILES=192,MAX_MISSILES=24;
 const CALLSIGNS={cacador:'Lobo',interceptador:'Flecha',ala:'Escudo',
   pesado:'Martelo',as:'Corvo'};
 
+/**
+ * Debrief: turns a raw timeline entry into a pt-BR line. Returns null for
+ * entries that are not worth listing (lock, radio chatter, flare presses,
+ * mission start/end, which the result screen already shows).
+ */
+function timelineLabel(x){
+  const who=x.callsign||'Hostil';
+  switch(x.type){
+    case 'wave':return `Onda ${x.wave}: ${x.count} ${x.count===1?'hostil':'hostis'} no radar`;
+    case 'firstContact':return 'Primeiro contato: '+who;
+    case 'kill':return who+(x.score>0?' abatido':' fora de combate');
+    case 'playerHit':return 'Você foi atingido';
+    case 'criticalDamage':return 'Dano crítico na aeronave';
+    case 'flareEffective':return 'Míssil despistado pelos sinalizadores';
+    case 'waypoint':return `Ponto de patrulha ${x.idx}/${x.total}`;
+    case 'gate':return `${x.label||'Marco'} registrado (${x.idx}/${x.total})`;
+    case 'rtb':return 'Área limpa: retorno à base';
+    case 'lineWarning':return who+' perto da linha de defesa';
+    case 'enemyRetreated':return who+' recuou';
+    default:return null;
+  }
+}
+
 class CombatSystem{
   constructor(world){
     this.world=world;
@@ -285,6 +308,7 @@ class CombatSystem{
     if(d.idx!=null)entry.idx=d.idx;
     if(d.total!=null)entry.total=d.total;
     if(d.reason)entry.reason=d.reason;
+    if(d.label)entry.label=d.label;
     if(d.win!=null)entry.win=!!d.win;
     if(d.mission)entry.mission=d.mission.id||null;
     this.timeline.push(entry);

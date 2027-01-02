@@ -339,7 +339,10 @@ class Game{
     this._fsAttempted=false;this._resizeTimer=null;
     this.applySettings();this.bindUI();this.resize();this.show('menu');
     this.bindViewport();
-    document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='flying')this.pause();});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden&&this.state==='flying')this.pause();
+      this.sound.setHidden(document.hidden);
+    });
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('O contexto gráfico foi perdido. Recarregue a página para continuar.');});
     requestAnimationFrame(t=>this.frame(t));
   }
@@ -738,11 +741,12 @@ class Game{
   startTutorial(){
     this.tutorial=true;
     this.startFlight('air');
-    this.toast('TREINO GUIADO: siga os objetivos no canto da tela.',5);
+    this.toast('TREINO GUIADO: siga os objetivos no topo da tela.',5);
   }
   startFlight(where,missionId){
     if(!missionId&&where!=='air')this.tutorial=false;
     this._sortieRecorded=false;this._flightSeconds=0;this._landedCritical=false;
+    this.clearToasts();
     this.combat.flareMax=this.def().flares||24;
     this.settings.start=where;this.save();
     this.flight=new Flight(this.def(),this.world,this.settings);this.flight.reset(where);
@@ -814,11 +818,12 @@ class Game{
   resume(){this.state='flying';this.last=performance.now();this.acc=0;this.sound.start();this.show(null);if(document.activeElement)document.activeElement.blur();}
   toMenu(){
     if(this._envOverride){this._envOverride=null;this.applySettings();}
+    // Clear first: achievements earned by this sortie are toasted below.
+    this.clearToasts();
     if(!this.combat.mission&&this.state!=='menu')this.recordFreeSortie(false);
     this.tutorial=false;
     this.state='menu';this.input.release();this.combat.startFree();
-    this.missileQueued=false;this.resultTimer=0;this.crashTimer=0;this.toastTimer=0;
-    $('toast').classList.remove('show');
+    this.missileQueued=false;this.resultTimer=0;this.crashTimer=0;
     this.assist.reset();this.emitAcc={};this.smokeAcc=0;this.contrailTick=false;
     this.camVel=null;this._prevIas=undefined;this.cineSpot=null;this.acc=0;
     this.pickAircraft(this.settings.aircraft);this.particles=[];this.debris=[];
@@ -985,6 +990,9 @@ class Game{
       `<div>${x.state==='done'?'✅':'▫️'} ${x.label}</div>`).join('');
     const rewards=res.newAchievements.map(a=>`🏅 ${a.name}`)
       .concat(res.unlockedPaint?[`🎨 Pintura: ${res.unlockedPaint.name}`]:[]).join(' · ');
+    // Latest highlights only: the full log would bury the action buttons.
+    const log=(sum.timeline||[]).map(x=>({t:x.t,text:timelineLabel(x)}))
+      .filter(x=>x.text).slice(-10);
     $('resultBody').innerHTML=
       `<div class="result-mission">${c.mission.name} · ${COMBAT_DIFF[c.difficulty].label}</div>`+
       (grade?`<div class="result-grade">Nota ${grade}</div>`:'')+
@@ -996,8 +1004,8 @@ class Game{
       ` · Neutralizados ${sum.kills+(sum.neutralized||0)}/${c.mission.kills}</div>`+
       (rewards?`<div class="result-rewards">${rewards}</div>`:'')+
       (secLines?`<div class="result-secondary"><div>Objetivos secundários</div>${secLines}</div>`:'')+
-      ((sum.timeline&&sum.timeline.length)?`<div class="result-secondary"><div>Registro da sortida</div>`+
-        sum.timeline.map(x=>`<div>${Math.floor(x.t/60)}:${String(Math.floor(x.t%60)).padStart(2,'0')} · ${x.label}</div>`).join('')+'</div>':'')+
+      (log.length?`<div class="result-secondary"><div>Registro da sortida</div>`+
+        log.map(x=>`<div>${Math.floor(x.t/60)}:${String(Math.floor(x.t%60)).padStart(2,'0')} · ${x.text}</div>`).join('')+'</div>':'')+
       (!win?`<div class="result-reason">Dica: use sinalizadores (J) contra míssil travado e quebre na perpendicular para o notch.</div>`:'');
     $('btnNextMission').hidden=!win||idx>=MISSIONS.length-1;
     this.show('result');
@@ -1006,6 +1014,10 @@ class Game{
     const v=this.settings.vibration;
     if(v==='off'||!navigator.vibrate)return;
     try{navigator.vibrate(v==='strong'?ms*2:ms);}catch(_){}
+  }
+  clearToasts(){
+    this._toastQ=[];this.toastTimer=0;
+    $('toast').classList.remove('show');
   }
   toast(msg,secs=3,prio=0){
     // Skyline: fila curta com prioridade — rádio, objetivo e conquista não
