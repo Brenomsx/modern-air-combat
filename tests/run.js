@@ -1156,6 +1156,19 @@ shared.game.settings.difficulty = 'normal';
   check('first-flight achievement is shown on menu exit', /Conquista/.test(toast.textContent), toast.textContent);
 }
 
+// --------------------------------------- background app must go silent
+{
+  const { sandbox } = newGame();
+  const Sound = vm.runInContext('Sound', sandbox);
+  const snd = new Sound();
+  snd.setHidden(true); // no context yet: must not throw
+  const calls = [];
+  snd.ctx = { suspend: () => { calls.push('suspend'); return Promise.resolve(); },
+    resume: () => { calls.push('resume'); return Promise.resolve(); } };
+  snd.setHidden(true); snd.setHidden(false);
+  eq('hidden suspends audio, visible resumes it', calls.join(), 'suspend,resume');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failures.length) {
   console.log('\nFailures:');

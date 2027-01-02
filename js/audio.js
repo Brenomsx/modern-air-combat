@@ -92,6 +92,15 @@ class Sound{
       this.turbine=osc('sawtooth',90);this.whine=osc('sine',900);this.hum=osc('triangle',400);
     }catch(e){this.ctx=null;}
   }
+  /**
+   * App in background: rAF stops, so update() can no longer silence the
+   * engine loops. Suspending the context is what actually mutes them.
+   */
+  setHidden(hidden){
+    if(!this.ctx)return;
+    const p=hidden?this.ctx.suspend():this.ctx.resume();
+    if(p&&p.catch)p.catch(()=>{});
+  }
   set(param,v){param.setTargetAtTime(Number.isFinite(v)?v:0,this.ctx.currentTime,0.08);}
   resetWarnings(){this.nextBeep=0;this.nextCriticalBeep=0;}
   /** Duck combat/engine briefly under a radio call or critical alert. */

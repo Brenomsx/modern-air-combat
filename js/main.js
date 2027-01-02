@@ -339,7 +339,10 @@ class Game{
     this._fsAttempted=false;this._resizeTimer=null;
     this.applySettings();this.bindUI();this.resize();this.show('menu');
     this.bindViewport();
-    document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='flying')this.pause();});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden&&this.state==='flying')this.pause();
+      this.sound.setHidden(document.hidden);
+    });
     this.canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fatal('O contexto gráfico foi perdido. Recarregue a página para continuar.');});
     requestAnimationFrame(t=>this.frame(t));
   }
