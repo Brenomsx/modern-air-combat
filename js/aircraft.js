@@ -7,25 +7,31 @@
 // produce yaw from differential thrust via engineOffset (metres, body +x).
 const AIRCRAFT={
   kestrel:{
-    name:'AV-16 KESTREL',role:'Single-engine multirole',blurb:'Light, agile, quick to roll. Forgiving on the runway.',
+    name:'AV-16 KESTREL',role:'Multimissão monomotor',blurb:'Leve, ágil e rola rápido. Perdoa na pista.',
     mass:11800,wingArea:28,thrustDry:76000,thrustAB:127000,
     cl0:0.08,clAlpha:4.0,alphaStall:26*DEG,alphaLimit:22*DEG,cd0:0.022,inducedK:0.12,
-    maxG:9,minG:-3,rollRate:3.6,pitchRate:1.0,yawRate:0.45,rollTau:0.22,pitchTau:0.28,
+    maxG:9.5,minG:-3.5,rollRate:4.6,pitchRate:1.3,yawRate:0.62,rollTau:0.15,pitchTau:0.19,
     // Relative inertia factors (1.0 = baseline fighter). Lower = snappier.
     Iroll:0.78,Ipitch:0.85,Iyaw:0.90,
     gearHeight:2.05,twin:false,engines:1,engineOffset:0,eye:[0,1.18,-3.7],
+    // Operação Final personality: snappy spool, generous low-speed alpha,
+    // thrust fades faster with altitude, fewer countermeasures.
+    spoolMul:0.82,altFade:0.8,lowSpeed:1.12,flares:18,
     paint:[0.43,0.47,0.52],paint2:[0.33,0.37,0.42],
-    stats:{Speed:82,Agility:92,Stability:66}
+    stats:{Velocidade:82,Agilidade:92,Estabilidade:66}
   },
   vanta:{
-    name:'AV-31 VANTA',role:'Twin-engine air superiority',blurb:'Heavier and more powerful, with twin canted tails and a calmer feel.',
+    name:'AV-31 VANTA',role:'Superioridade aérea bimotor',blurb:'Mais pesado e potente, com cauda dupla inclinada e voo mais calmo.',
     mass:18500,wingArea:52,thrustDry:140000,thrustAB:222000,
     cl0:0.08,clAlpha:3.8,alphaStall:30*DEG,alphaLimit:26*DEG,cd0:0.024,inducedK:0.11,
-    maxG:8,minG:-3,rollRate:2.7,pitchRate:0.95,yawRate:0.4,rollTau:0.3,pitchTau:0.34,
+    maxG:8.5,minG:-3.5,rollRate:3.6,pitchRate:1.2,yawRate:0.55,rollTau:0.2,pitchTau:0.23,
     Iroll:1.35,Ipitch:1.25,Iyaw:1.40,
     gearHeight:2.15,twin:true,engines:2,engineOffset:0.72,eye:[0,1.3,-4.4],
+    // Operação Final personality: heavier spool, thrust retained at
+    // altitude (twin turbofans), calmer low-speed behaviour, more flares.
+    spoolMul:1.18,altFade:0.58,lowSpeed:0.94,flares:30,
     paint:[0.30,0.33,0.37],paint2:[0.22,0.25,0.29],
-    stats:{Speed:94,Agility:74,Stability:86}
+    stats:{Velocidade:94,Agilidade:74,Estabilidade:86}
   }
 };
 
@@ -44,10 +50,12 @@ function foil(mb,stations,nrm,col,mat){
 function buildAircraft(R,def){
   const paint=def.paint,paint2=def.paint2,dark=[0.07,0.08,0.09],metal=[0.34,0.32,0.30],white=[0.82,0.83,0.82];
   const gloss=[0.35,0],matte=[0.05,0],shiny=[0.9,0];
-  const parts=[];
-  // zone: damage zone, pivot/axis/ctrl: animation, cockpit: visible from inside
+  const parts=[];const stubs=[];
+  // zone: damage zone, pivot/axis/ctrl: animation, cockpit: visible from inside.
+  // seed: deterministic per-part offset for the local damage pattern (stage
+  // B), distinct for mirrored parts and small enough for mediump hashing.
   const part=(name,opts,build)=>{const mb=new MeshBuilder(opts.pivot);build(mb);
-    parts.push(Object.assign({name,mesh:R.mesh(mb),zone:'body',pivot:[0,0,0]},opts));};
+    parts.push(Object.assign({name,mesh:R.mesh(mb),zone:'body',pivot:[0,0,0],seed:1.7+parts.length*1.31},opts));};
   const panel=base=>(i,j)=>V.mul(base,0.92+0.14*Noise.hash(i*31+1,Math.floor(j/2)*17+2));
   const tw=def.twin;
 
@@ -87,13 +95,16 @@ function buildAircraft(R,def){
     mb.box([0,e[1]-0.42,e[2]-0.55],[0.75,0.2,0.3],dark,matte);
   });
 
-  part('pilot',{},mb=>{const e=def.eye;
+  // The pilot never chars with the fuselage (stage B).
+  part('pilot',{char:false},mb=>{const e=def.eye;
     mb.loft([section(e[2]-0.02,0.06,0.06,e[1],0,10,1),section(e[2]+0.1,0.19,0.19,e[1],0,10,1),section(e[2]+0.3,0.13,0.15,e[1],0,10,1)],()=>white,gloss,true);
     mb.box([0,e[1]-0.08,e[2]+0.0],[0.22,0.13,0.1],dark,shiny);
     mb.box([0,e[1]-0.33,e[2]+0.15],[0.48,0.3,0.28],[0.16,0.2,0.14],matte);
   });
 
-  const nozzle=(x,r)=>part('nozzle'+x,{zone:'engine'},mb=>{
+  // Twin nozzles read their own engine zone so one damaged engine does not
+  // char both exhausts (stage B); the single-engine nozzle keeps 'engine'.
+  const nozzle=(x,r)=>part('nozzle'+x,{zone:tw?(x<0?'engineL':'engineR'):'engine'},mb=>{
     const z=tw?7.45:6.15,y=tw?0.0:0.1;
     for(let i=0;i<14;i++){const a=i/14*6.2831853,b=(i+0.92)/14*6.2831853;
       const P=(ang,rad,zz)=>[x+Math.cos(ang)*rad,y+Math.sin(ang)*rad,zz];
@@ -119,7 +130,7 @@ function buildAircraft(R,def){
     });
     // Wingtip is a sub-zone of its wing (identification/visual only in
     // Cycle 3-2 stage 1); the parent wing zone keeps the flight-model effect.
-    part('tip'+s,{zone:s<0?'tipL':'tipR',cockpit:true,detach:true},mb=>{
+    part('tip'+s,{zone:s<0?'tipL':'tipR',cockpit:true,detach:true,center:[s*(W.midX+W.tipX)/2,W.y,(W.midLE+W.tipLE)/2+1]},mb=>{
       foil(mb,[{p:[s*W.midX,W.y,W.midLE],c:W.midC,t:0.17},{p:[s*W.tipX,W.y,W.tipLE],c:W.tipC,t:0.08}],[0,1,0],V.mul(paint,0.96),gloss);
       // wingtip rail, training store and nav light
       const x=s*(W.tipX+0.12);
@@ -129,11 +140,18 @@ function buildAircraft(R,def){
       for(const a of [-1,1])mb.tri([x+s*0.14,W.y,W.tipLE+1.3],[x+s*0.14,W.y,W.tipLE+1.9],[x+s*0.14+a*0.2,W.y+0.2,W.tipLE+1.95],paint2,matte,[0,1,0]);
       mb.box([x+s*0.02,W.y+0.09,W.tipLE+0.3],[0.09,0.09,0.18],s<0?[1,0.08,0.05]:[0.05,1,0.25],[0,1]);
     });
+    // Torn stub left behind when the tip separates (dark, jagged root).
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*W.midX,W.y,W.midLE],c:W.midC,t:0.17},{p:[s*(W.midX+0.38),W.y-0.03,W.midLE+0.34],c:W.midC*0.82,t:0.1}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'tipL':'tipR',mesh:R.mesh(mb),zone:s<0?'tipL':'tipR',seed:3.1+s});}
     const hz=W.rootLE+W.rootC-1.05, hz2=W.midLE+W.midC-0.8;
     const axis=V.norm([W.midX-W.rootX,0,s*(hz2-hz)]); // points toward +x along the hinge
-    part('flap'+s,{zone,cockpit:true,pivot:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2],axis,ctrl:s<0?'flapL':'flapR'},mb=>{
+    part('flap'+s,{zone,cockpit:true,pivot:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2],axis,ctrl:s<0?'flapL':'flapR',center:[s*(W.rootX+W.midX)/2,W.y,(hz+hz2)/2+0.45]},mb=>{
       foil(mb,[{p:[s*(W.rootX+0.1),W.y,hz+0.04],c:1.0,t:0.15},{p:[s*(W.midX-0.05),W.y,hz2+0.04],c:0.76,t:0.09}],[0,1,0],paint2,gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*(W.rootX+0.1),W.y,hz+0.04],c:1.0,t:0.15},{p:[s*(W.rootX+0.55),W.y-0.02,hz+0.3],c:0.8,t:0.09}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'flapL':'flapR',mesh:R.mesh(mb),zone,seed:4.2+s});}
     // underwing pylon
     part('pylon'+s,{zone,cockpit:false},mb=>{const x=s*(W.rootX+1.5),z=inner(W.rootX+1.5)+0.9;
       mb.box([x,W.y-0.28,z+0.5],[0.1,0.36,1.5],paint2,matte);
@@ -143,9 +161,12 @@ function buildAircraft(R,def){
     });
     // horizontal stabilator
     const hx=tw?1.75:0.8, hzz=tw?5.4:4.2;
-    part('stab'+s,{zone:'tail',cockpit:true,pivot:[s*hx,0,hzz+1.1],axis:[1,0,0],ctrl:s<0?'stabL':'stabR'},mb=>{
+    part('stab'+s,{zone:'tail',cockpit:true,pivot:[s*hx,0,hzz+1.1],axis:[1,0,0],ctrl:s<0?'stabL':'stabR',center:[s*(hx+1.1),0,hzz+1.4]},mb=>{
       foil(mb,[{p:[s*hx,0,hzz],c:tw?2.6:2.2,t:0.15},{p:[s*(hx+(tw?2.4:2.0)),tw?0:-0.15,hzz+(tw?2.0:1.7)],c:0.85,t:0.05}],[0,1,0],paint,gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:[s*hx,0,hzz],c:tw?2.6:2.2,t:0.15},{p:[s*(hx+0.4),-0.02,hzz+0.35],c:1.9,t:0.09}],[0,1,0],[0.16,0.15,0.14],matte);
+     stubs.push({piece:s<0?'stabL':'stabR',mesh:R.mesh(mb),zone:'tail',seed:5.3+s});}
   }
   // vertical stabilisers with hinged rudders
   for(const s of (tw?[-1,1]:[0])){
@@ -159,9 +180,12 @@ function buildAircraft(R,def){
     });
     const trail=h=>lerp(z0+3.0,z0+H*0.82+0.75,h/H); // fin trailing edge at height h
     const h0=at(0.2,trail(0.2)-0.04),h1=at(H-0.15,trail(H-0.15)-0.03);
-    part('rudder'+s,{zone:'tail',cockpit:true,pivot:V.lerp(h0,h1,0.5),axis:V.norm(V.sub(h1,h0)),ctrl:'rudder'},mb=>{
+    part('rudder'+s,{zone:'tail',cockpit:true,pivot:V.lerp(h0,h1,0.5),axis:V.norm(V.sub(h1,h0)),ctrl:'rudder',center:V.add(V.lerp(h0,h1,0.5),[0,0,0.35])},mb=>{
       foil(mb,[{p:h0,c:0.8,t:0.11},{p:h1,c:0.45,t:0.05}],side,V.mul(paint,0.9),gloss);
     });
+    {const mb=new MeshBuilder();
+     foil(mb,[{p:h0,c:0.35,t:0.11},{p:V.lerp(h0,h1,0.35),c:0.3,t:0.08}],side,[0.16,0.15,0.14],matte);
+     stubs.push({piece:'rudder',mesh:R.mesh(mb),zone:'tail',seed:6.4+s});}
   }
   // landing gear: each leg rotates forward about its pivot to retract
   const G=def.gearHeight;
@@ -185,8 +209,8 @@ function buildAircraft(R,def){
   const frame=new MeshBuilder();
   for(const i of [1,3]){const g=glass[i];
     frame.loft([section(e[2]+g[0]-0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1),section(e[2]+g[0]+0.035,g[1]*1.015,g[2]*1.015,e[1]+g[3],0,18,1)],()=>paint2,gloss,false);}
-  parts.push({name:'frame',mesh:R.mesh(frame),zone:'body',pivot:[0,0,0]});
-  return {parts,canopy:R.mesh(cm),def,
+  parts.push({name:'frame',mesh:R.mesh(frame),zone:'body',pivot:[0,0,0],seed:1.7+parts.length*1.31});
+  return {parts,stubs,canopy:R.mesh(cm),def,
     nozzles:tw?[[-0.72,0,8.45],[0.72,0,8.45]]:[[0,0.1,7.15]],
     tips:tw?[[-6.9,0.08,4],[6.9,0.08,4]]:[[-5,0.02,3],[5,0.02,3]]};
 }

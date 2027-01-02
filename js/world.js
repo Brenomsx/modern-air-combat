@@ -24,7 +24,7 @@ class World{
     this.R=R;const n=WORLD.n,c=WORLD.cell,half=WORLD.half;
     this.h=new Float32Array(n*n);
     for(let j=0;j<n;j++)for(let i=0;i<n;i++)this.h[j*n+i]=rawHeight(i*c-half,j*c-half);
-    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildClouds();
+    this.chunks=[];this.buildTerrain();this.buildAirfield();this.buildSites();this.buildRoads();this.buildClouds();
   }
   // Ground height exactly matching the drawn triangles
   height(x,z){
@@ -45,6 +45,10 @@ class World{
     // farm patchwork on the lowlands
     if(h<120&&slope<0.08){const k=Noise.hash(Math.floor(x/384),Math.floor(z/384));
       if(k>0.72)c=k>0.86?[0.55,0.49,0.26]:[0.32,0.44,0.16];}
+    // Operação Final: dry western scrubland gives the island distinct
+    // regions to navigate by (green east, ochre west, snow peaks).
+    const dry=smooth(-2500,-9000,x)*(1-smooth(500,1000,h));
+    if(dry>0)c=V.lerp(c,[0.58,0.47,0.28],dry*0.75);
     c=V.lerp(c,[0.38,0.33,0.27],smooth(380,800,h+n*300));
     c=V.lerp(c,[0.34,0.32,0.31],smooth(0.45,0.8,slope));
     c=V.lerp(c,[0.93,0.95,0.98],smooth(1150,1350,h+n*260-slope*250));
@@ -64,20 +68,23 @@ class World{
       for(let j=cj*K;j<=(cj+1)*K;j++)for(let i=ci*K;i<=(ci+1)*K;i++){const y=h[j*n+i];lo=Math.min(lo,y);hi=Math.max(hi,y);}
       if(hi<-2)continue; // fully under water
       const make=step=>{
-        const mb=new MeshBuilder();
+        const mb=new MeshBuilder(),sk=new MeshBuilder();
         const P=(i,j)=>[i*c-half,h[j*n+i],j*c-half];
         const vert=(i,j)=>mb.vert(P(i,j),nrm[j*n+i],col[j*n+i],[0,0]);
+        // Winding da superfície é CW visto de cima em todos os tris
+        // (validado headless) — só ela liga CULL_FACE seletivo; as saias
+        // têm winding misto e ficam em mesh separado, sem culling.
         for(let j=cj*K;j<(cj+1)*K;j+=step)for(let i=ci*K;i<(ci+1)*K;i+=step){
           vert(i,j);vert(i+step,j);vert(i+step,j+step);vert(i,j);vert(i+step,j+step);vert(i,j+step);
         }
-        // skirts hide seams between detail levels
         const skirt=(i0,j0,i1,j1)=>{const a=P(i0,j0),b=P(i1,j1),d=[0,-30*step,0],cl=col[j0*n+i0];
-          mb.quad(a,b,V.add(b,d),V.add(a,d),cl,[0,0],[0,1,0]);};
+          sk.quad(a,b,V.add(b,d),V.add(a,d),cl,[0,0],[0,1,0]);};
         for(let k=0;k<K;k+=step){
           skirt(ci*K+k,cj*K,ci*K+k+step,cj*K);skirt(ci*K+k,(cj+1)*K,ci*K+k+step,(cj+1)*K);
           skirt(ci*K,cj*K+k,ci*K,cj*K+k+step);skirt((ci+1)*K,cj*K+k,(ci+1)*K,cj*K+k+step);
         }
-        return mb;
+        const surf=this.R.mesh(mb);surf.cull='cw';
+        return {surf,skirt:this.R.mesh(sk)};
       };
       // trees only in the detailed mesh
       const near=make(1),trees=new MeshBuilder();
@@ -90,8 +97,10 @@ class World{
         for(let k=0;k<4;k++){const a=k*1.5708,b=a+1.5708,r=s*0.34;
           trees.tri([x+Math.cos(a)*r,y,z+Math.sin(a)*r],[x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x,y+s,z],g,[0,0],[Math.cos(a+0.78),0.4,Math.sin(a+0.78)]);}
       }
+      const far=make(4);
       this.chunks.push({center:[x0+size/2,(lo+hi)/2,z0+size/2],radius:Math.hypot(size*0.71,(hi-lo)/2+40),
-        near:this.R.mesh(near),far:this.R.mesh(make(4)),trees:trees.d.length?this.R.mesh(trees):null});
+        near:near.surf,nearSkirt:near.skirt,far:far.surf,farSkirt:far.skirt,
+        trees:trees.d.length?this.R.mesh(trees):null});
     }
   }
   buildAirfield(){
@@ -152,18 +161,18 @@ class World{
     b.cylinder([260,y+40,520],[260,y+41.5,520],8,7,8,[0.75,0.76,0.74],[0.2,0]);
     b.cylinder([260,y+41.5,520],[260,y+49,520],0.2,0.1,5,[0.3,0.3,0.3],[0,0]);
     b.box([260,y+49.4,520],[0.8,0.8,0.8],[1,0.1,0.08],[0,1]);
-    cylCol('control tower',260,520,9,y,y+50);
+    cylCol('torre de controle',260,520,9,y,y+50);
     // operations block, fuel tanks, radar dome, parked vehicles, windsock
     b.box([300,y+5,640],[40,10,70],[0.68,0.63,0.54],[0,0]);b.box([300,y+10.6,640],[42,1.2,72],[0.3,0.3,0.32],[0,0]);
-    boxCol('operations block',300,y+5.5,640,42,12,72);
+    boxCol('bloco de operações',300,y+5.5,640,42,12,72);
     for(let i=0;i<8;i++)b.box([279.8,y+5,612+i*8],[0.3,3,4],[0.1,0.2,0.3],[1,0]);
     for(let i=0;i<3;i++){
       b.cylinder([330,y,-520-i*30],[330,y+9,-520-i*30],11,11,14,[0.82,0.82,0.8],[0.4,0]);
-      cylCol('fuel tank',330,-520-i*30,12,y,y+10);
+      cylCol('tanque de combustível',330,-520-i*30,12,y,y+10);
     }
     b.cylinder([-180,y,-700],[-180,y+16,-700],2,2,8,[0.55,0.55,0.55],[0,0]);
     b.loft([6.5,7.5,6.5,3.5,0.3].map((r,i)=>Array.from({length:14},(_,k)=>{const a=k/14*6.2831853;return [-180+Math.cos(a)*r,y+[15,19,23,25.5,26.5][i],-700+Math.sin(a)*r];})),()=>[0.88,0.89,0.9],[0.3,0],true);
-    cylCol('radar dome',-180,-700,8,y,y+28);
+    cylCol('domo de radar',-180,-700,8,y,y+28);
     for(let i=0;i<5;i++){const z=150+i*14;b.box([195,y+1.4,z],[7,2,3],[0.25,0.3,0.18],[0,0]);b.box([192,y+3,z],[2.4,1.4,2.8],[0.2,0.24,0.15],[0,0]);}
     b.cylinder([-75,y,1250],[-75,y+9,1250],0.2,0.2,6,[0.7,0.7,0.7],[0,0]);
     b.cylinder([-75,y+8.6,1250],[-70,y+8,1252],0.9,0.3,8,[1,0.42,0.05],[0,0.3],false);
@@ -180,9 +189,99 @@ class World{
       const c=[[0.74,0.7,0.62],[0.6,0.62,0.66],[0.7,0.5,0.4],[0.82,0.82,0.8]][(r()*4)|0];
       t.box([x,gy+ht/2-2,z],[w,ht+4,d],c,[tall?0.6:0,0]);
       t.box([x,gy+ht+0.6,z],[w*1.05,1.2,d*1.05],tall?[0.25,0.27,0.3]:[0.45,0.2,0.15],[0,0]);
+      // Skyline vida noturna: janelas emissivas fundidas no mesmo mesh
+      // (de dia são pontos claros discretos; à noite a cidade acende).
+      if(r()>0.45)for(let wy=0;wy<Math.min(4,ht/9);wy++)for(let wx=0;wx<3;wx++)
+        if(r()>0.5)t.box([x-w/2+2+wx*(w-4)/2,gy+4+wy*8,z+d/2+0.15],[1.6,2.2,0.3],
+          [1,0.82,0.5],[0,0.85]);
       placed++;
     }
     this.town=this.R.mesh(t);
+  }
+
+  /**
+   * Operação Final landmarks: a forward strip in the north-west, a
+   * harbour with cranes south of the town, a lighthouse on the south
+   * coast and two air-defence sites. Pure orientation/immersion geometry
+   * (one static mesh, a handful of colliders) — no new draw calls beyond
+   * the single sites mesh, and the defence sites are visual only.
+   */
+  buildSites(){
+    const b=new MeshBuilder();
+    const conc=[0.32,0.33,0.34],dark=[0.16,0.18,0.2],olive=[0.3,0.36,0.2],
+      sand=[0.62,0.55,0.4],white=[0.86,0.87,0.85],red=[0.72,0.2,0.16];
+    const boxCol=(name,cx,cy,cz,sx,sy,sz)=>this.colliders.push({
+      type:'box',name,min:[cx-sx/2,cy-sy/2,cz-sz/2],max:[cx+sx/2,cy+sy/2,cz+sz/2]});
+    const slabAt=(x,z,w,l,y,col)=>b.quad([x-w/2,y,z-l/2],[x+w/2,y,z-l/2],
+      [x+w/2,y,z+l/2],[x-w/2,y,z+l/2],col,[0,0],[0,1,0]);
+    // --- forward strip (north-west plateau): short dirt runway + shelters
+    const fx=-8200,fz=-6800,fy=Math.max(60,this.height(fx,fz));
+    slabAt(fx,fz,46,1500,fy+0.3,[0.45,0.4,0.32]);
+    for(let z=-700;z<=700;z+=100)slabAt(fx,fz+z,1.2,34,fy+0.45,white);
+    for(let i=0;i<3;i++){
+      const sx=fx+150,sz=fz-420+i*300,sy=this.height(sx,sz);
+      b.box([sx,sy+7,sz],[70,14,90],olive,[0.1,0]);
+      b.box([sx,sy+15,sz],[76,3,96],dark,[0,0]);
+      boxCol('abrigo do posto avançado',sx,sy+8,sz,76,18,96);
+    }
+    const ty=this.height(fx-140,fz+520);
+    b.cylinder([fx-140,ty,fz+520],[fx-140,ty+26,fz+520],3.4,2.6,8,white,[0.1,0]);
+    b.cylinder([fx-140,ty+26,fz+520],[fx-140,ty+31,fz+520],4.6,5.4,8,[0.12,0.3,0.36],[1.2,0]);
+    boxCol('torre do posto avançado',fx-140,ty+16,fz+520,11,34,11);
+    this.forwardStrip={x:fx,z:fz,y:fy};
+    // --- harbour south of the coastal town: quay, cranes, containers, ship
+    const hx=-5200,hz=5200;
+    slabAt(hx,hz,900,240,3.2,conc);
+    for(let i=0;i<3;i++){
+      const cx=hx-300+i*300;
+      for(const s of[-1,1])b.box([cx+s*26,26,hz-40],[5,52,5],[0.75,0.45,0.14],[0.3,0]);
+      b.box([cx,53,hz-40],[64,5,7],[0.75,0.45,0.14],[0.3,0]);
+      b.box([cx,53,hz+70],[7,5,220],[0.75,0.45,0.14],[0.3,0]);
+      b.cylinder([cx,51,hz+150],[cx,20,hz+150],0.35,0.35,5,dark,[0,0]);
+      b.box([cx,16,hz+150],[16,7,10],[0.55,0.3,0.18],[0,0]);
+      boxCol('guindaste do porto',cx,27,hz-40,60,56,10);
+    }
+    const boxCols=[[0.6,0.25,0.18],[0.18,0.4,0.55],[0.25,0.5,0.3],[0.7,0.55,0.2]];
+    for(let i=0;i<26;i++){
+      const cx=hx-420+(i%9)*95,cz=hz-95+Math.floor(i/9)*46;
+      b.box([cx,7+(i%2)*7,cz],[38,7,16],boxCols[i%4],[0.15,0]);
+    }
+    // moored cargo ship
+    b.box([hx+80,7,hz+330],[340,15,44],[0.2,0.24,0.3],[0.25,0]);
+    b.box([hx-60,20,hz+330],[44,22,38],white,[0.1,0]);
+    for(let i=0;i<6;i++)b.box([hx+10+i*46,17,hz+330],[40,8,36],boxCols[i%4],[0.15,0]);
+    boxCol('navio cargueiro',hx+80,12,hz+330,345,26,48);
+    // --- lighthouse on the south coast (emissive lamp reads at dusk/night)
+    const lx=2600,lz=9800,ly=Math.max(4,this.height(lx,lz));
+    for(let i=0;i<5;i++)
+      b.cylinder([lx,ly+i*11,lz],[lx,ly+(i+1)*11,lz],7-i*0.7,6.3-i*0.7,12,i%2?red:white,[0.15,0]);
+    b.cylinder([lx,ly+55,lz],[lx,ly+62,lz],4.6,4.6,10,[1,0.9,0.55],[0,1]);
+    b.cylinder([lx,ly+62,lz],[lx,ly+67,lz],5.6,1.2,10,dark,[0,0]);
+    boxCol('farol',lx,ly+34,lz,15,70,15);
+    this.lighthouse={x:lx,z:lz,y:ly+58};
+    // --- air-defence sites (visual): radar + launcher trucks on hills
+    this.defenceSites=[];
+    for(const [dx,dz] of [[5200,-4600],[-3600,7600]]){
+      const dy=this.height(dx,dz);
+      slabAt(dx,dz,190,190,dy+0.3,[0.4,0.38,0.3]);
+      b.cylinder([dx,dy,dz],[dx,dy+17,dz],1.6,1.6,8,dark,[0.2,0]);
+      b.box([dx,dy+20,dz],[30,9,2.2],olive,[0.2,0]);
+      for(let i=0;i<3;i++){
+        const tx=dx-58+i*58,tz=dz+62,tyy=this.height(tx,tz);
+        b.box([tx,tyy+3,tz],[17,5,7],olive,[0.1,0]);
+        b.box([tx-2,tyy+8,tz],[15,3.4,5.4],dark,[0.2,0],
+          Q.axis([0,0,1],0.62));
+      }
+      boxCol('sítio de defesa aérea',dx,dy+11,dz,36,24,10);
+      this.defenceSites.push({x:dx,z:dz,y:dy});
+    }
+    // --- mountain observatory / relay mast on the high ridge (east)
+    const mx=7600,mz=-1800,my=this.height(mx,mz);
+    b.cylinder([mx,my,mz],[mx,my+64,mz],2.6,0.7,8,[0.55,0.57,0.6],[0.3,0]);
+    b.box([mx,my+66,mz],[2.2,2.2,2.2],[1,0.15,0.1],[0,1]);
+    b.box([mx+26,my+5,mz+18],[34,10,26],sand,[0,0]);
+    boxCol('estação da montanha',mx,my+32,mz,7,68,7);
+    this.sites=this.R.mesh(b);
   }
   updatePapi(angleDeg){
     const reds=angleDeg>3.5?0:angleDeg>3.2?1:angleDeg>2.8?2:angleDeg>2.5?3:4;
@@ -193,12 +292,45 @@ class World{
     if(this.papi)this.R.gl.deleteBuffer(this.papi.buf);
     this.papi=this.R.mesh(mb);
   }
+  buildRoads(){
+    // Skyline: estradas fundidas seguindo o heightfield (base->cidade->
+    // porto, base->pista avançada) — referência de escala e velocidade,
+    // 1 mesh só. Polygon offset no desenho evita z-fighting.
+    const mb=new MeshBuilder(),col=[0.16,0.16,0.17];
+    const road=(pts,width)=>{
+      for(let i=0;i<pts.length-1;i++){
+        const a=pts[i],b=pts[i+1],steps=Math.max(2,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/220));
+        for(let s=0;s<steps;s++){
+          const t0=s/steps,t1=(s+1)/steps;
+          const x0=a[0]+(b[0]-a[0])*t0,z0=a[1]+(b[1]-a[1])*t0;
+          const x1=a[0]+(b[0]-a[0])*t1,z1=a[1]+(b[1]-a[1])*t1;
+          const dx=x1-x0,dz=z1-z0,l=Math.hypot(dx,dz)||1,px=-dz/l*width/2,pz=dx/l*width/2;
+          const y0=Math.max(3,this.height(x0,z0))+0.6,y1=Math.max(3,this.height(x1,z1))+0.6;
+          mb.quad([x0-px,y0,z0-pz],[x0+px,y0,z0+pz],[x1+px,y1,z1+pz],[x1-px,y1,z1-pz],
+            col,[0,0],[0,1,0]);
+        }
+      }
+    };
+    road([[420,0],[-1600,900],[-3600,1900],[-5200,2600]],14);
+    road([[-5200,3000],[-5200,4300],[-5200,5100]],14);
+    road([[0,-1600],[-2400,-3400],[-5400,-5200],[-8200,-6400]],12);
+    road([[420,600],[2600,1200],[5200,-2000],[5200,-4400]],12);
+    this.roads=this.R.mesh(mb);
+  }
   buildClouds(){
+    // Skyline: dois estratos (cumulus baixo + camada média fina), deriva
+    // por nuvem com fase própria (wrap individual no shell) e puffs
+    // maiores — menos bills, mais volume aparente.
     const r=rng(9);this.clouds=[];
     for(let k=0;k<150;k++){
-      const cx=(r()-0.5)*52000,cz=(r()-0.5)*52000,cy=1500+r()*900,size=220+r()*420,puffs=[];
-      for(let i=0;i<9;i++){const dy=r();puffs.push({o:[(r()-0.5)*size*2.4,dy*size*0.45,(r()-0.5)*size*2.4],s:size*(0.45+r()*0.45),l:dy});}
-      this.clouds.push({p:[cx,cy,cz],size,puffs});
+      const high=k>=105;
+      const cx=(r()-0.5)*52000,cz=(r()-0.5)*52000;
+      const cy=high?3400+r()*1400:1400+r()*1000;
+      const size=(high?520:260)+r()*(high?700:460),puffs=[];
+      for(let i=0;i<9;i++){const dy=r();
+        puffs.push({o:[(r()-0.5)*size*2.6,dy*size*(high?0.16:0.5),(r()-0.5)*size*2.6],
+          s:size*(0.55+r()*0.55),l:dy});}
+      this.clouds.push({p:[cx,cy,cz],size,puffs,drift:r(),phase:r()});
     }
   }
 }

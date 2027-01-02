@@ -10,22 +10,31 @@
  * HIGH — arcade accessibility with strong recovery bias.
  *
  * Assistance shapes stick commands only. Aerodynamics are never replaced.
+ *
+ * Damage awareness (integrated damage update): LOW/HIGH trim against the
+ * predictable biases of damage (wing drop, asymmetric drag/thrust yaw) but
+ * only partially — HIGH compensates ~70% as an initial test value, LOW
+ * ~35%, OFF nothing — so the pilot always feels a residual pull, sees the
+ * flutter/droop and hears the failure. Compensation is capped and fades
+ * when the pilot is already commanding hard in the same direction, so it
+ * never fights intentional manoeuvre. Intact aircraft: bias is exactly
+ * zero and behaviour is unchanged.
  */
 const ASSIST={
   off:{
-    rollStab:0, coord:0, damp:0, stallHelp:0,
+    rollStab:0, coord:0, damp:0, stallHelp:0, damageComp:0,
     releaseSnap:0,     // no auto-centre
-    inputSmooth:0.028  // very short tau — consistency, not lag
+    inputSmooth:0.016  // very short tau — consistency, not lag
   },
   low:{
-    rollStab:0.28, coord:0.42, damp:0.22, stallHelp:0.28,
+    rollStab:0.28, coord:0.42, damp:0.22, stallHelp:0.28, damageComp:0.35,
     releaseSnap:0.40,
-    inputSmooth:0.032
+    inputSmooth:0.019
   },
   high:{
-    rollStab:0.68, coord:0.72, damp:0.42, stallHelp:0.62,
+    rollStab:0.68, coord:0.72, damp:0.42, stallHelp:0.62, damageComp:0.7,
     releaseSnap:0.78,
-    inputSmooth:0.038
+    inputSmooth:0.023
   }
 };
 
@@ -36,9 +45,16 @@ class FlightAssist{
     this._relRoll=0;
     this._sp=0; // smoothed pitch
     this._sr=0; // smoothed roll
+    this.damageComp={roll:0,yaw:0,level:0}; // last trim applied (tests/UI)
   }
   setLevel(l){
     this.level=(l==='off'||l==='high'||l==='low')?l:'low';
+  }
+  // Per-run reset: smoothing/release memory from a previous flight must
+  // never deflect the stick at the start of the next one.
+  reset(){
+    this._relPitch=0;this._relRoll=0;this._sp=0;this._sr=0;
+    this.damageComp={roll:0,yaw:0,level:0};
   }
 
   /**
@@ -57,7 +73,7 @@ class FlightAssist{
     if(this._sp===0&&this._sr===0&&(Math.abs(pitch)>0.02||Math.abs(roll)>0.02)){
       this._sp=pitch;this._sr=roll;
     }else{
-      const tau=Math.max(0.018,cfg.inputSmooth);
+      const tau=Math.max(0.012,cfg.inputSmooth);
       const k=1-Math.exp(-dt/tau);
       this._sp+=(pitch-this._sp)*k;
       this._sr+=(roll-this._sr)*k;
@@ -120,6 +136,26 @@ class FlightAssist{
       const damp=cfg.damp*0.14;
       pitch-=clamp(f.qr*damp,-0.22,0.22);
       roll-=clamp(f.p*damp,-0.22,0.22);
+    }
+
+    // Damage trim: counter most (never all) of the wing-drop and yaw bias.
+    this.damageComp.roll=0;this.damageComp.yaw=0;this.damageComp.level=cfg.damageComp||0;
+    if(cfg.damageComp>0&&f.health&&!f.onGround){
+      const effL=wingEff(f.health.lwing,f.health.tipL);
+      const effR=wingEff(f.health.rwing,f.health.tipR);
+      const asym=effR-effL; // >0: left wing weaker, drops left
+      // Stick needed to hold wings level against the physics drop term.
+      const rollTrim=clamp(asym*0.9/Math.max(0.6,f.def.rollRate*(0.4+0.6*(effL+effR)/2)),-0.4,0.4);
+      let engAsym=0;
+      if(f.isTwin&&f.isTwin())engAsym=(f.health.engineL-f.health.engineR)*0.35;
+      const yawTrim=clamp(asym*0.5+engAsym,-0.35,0.35);
+      // Fade trim out when the pilot commands hard the same way.
+      const fadeR=1-clamp(Math.abs(roll)*1.2,0,0.75);
+      const fadeY=1-clamp(Math.abs(yaw)*1.2,0,0.75);
+      this.damageComp.roll=rollTrim*cfg.damageComp*fadeR;
+      this.damageComp.yaw=yawTrim*cfg.damageComp*fadeY;
+      roll+=this.damageComp.roll;
+      yaw+=this.damageComp.yaw;
     }
 
     // Stall recovery bias

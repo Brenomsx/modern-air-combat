@@ -1,275 +1,670 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Modern Air Combat</title>
-<meta name="claude:search" content="Modern Air Combat is a playable 3D fighter jet flight simulator. Take off, fly over an island, switch between cockpit, chase and cinematic cameras, and land. It has a head-up display, cockpit instruments, damage effects, synthesised sound, touch controls and keyboard controls.">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Modern Air Combat — Combate Aéreo</title>
+<meta name="description" content="Modern Air Combat: simulador 3D de caça. Decole, voe sobre a ilha, alterne entre câmeras de cockpit, perseguição e cinema, combata em missões e pouse. HUD, instrumentos, danos modulares, som sintetizado e controles touch e de teclado.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#05090e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
-:root{--bg:#070b10;--panel:rgba(9,14,20,.86);--line:rgba(140,180,210,.2);--text:#e6eef5;--dim:#8ea3b4;--accent:#ffb02e;--ok:#5fe39a;
---sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
+/* ============================================================
+   Modern Air Combat — Operação Redesign AAA
+   A aeronave e o cenário são os protagonistas: sem caixas, sem
+   painéis, sem molduras. Texto fino sobre o mundo 3D, um acento
+   (ciano claro) para seleção, âmbar só para cautela, vermelho
+   só para perigo real.
+   ============================================================ */
+:root{
+  --bg:#05090e;
+  --text:#f2f6f9;
+  --dim:rgba(205,220,232,.8);
+  --faint:rgba(205,220,232,.38);
+  --accent:#8fd8ea;
+  --amber:#ffb02e;
+  --danger:#ff6257;
+  --ok:#8fe3b0;
+  --hair:rgba(190,220,238,.16);
+  --veil:linear-gradient(100deg,rgba(3,7,11,.72) 0%,rgba(3,7,11,.46) 46%,rgba(3,7,11,.10) 78%,rgba(3,7,11,0) 100%);
+  --sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);
+  --sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);
+  --font:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Roboto,sans-serif;
+}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:15px/1.45 "Barlow","Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none;overscroll-behavior:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+html,body{width:100%;height:100%;width:100dvw;height:100dvh;overflow:hidden;
+  background:var(--bg);color:var(--text);
+  font:15px/1.5 var(--font);-webkit-user-select:none;user-select:none;
+  touch-action:none;overscroll-behavior:none}
+body{position:fixed;inset:0}
+canvas{position:fixed;inset:0;width:100%;height:100%;width:100dvw;height:100dvh;display:block}
+#safeProbe{position:fixed;inset:0;visibility:hidden;pointer-events:none;
+  padding:var(--sat) var(--sar) var(--sab) var(--sal)}
 #hud{pointer-events:none}
 [hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit}
-button{cursor:pointer;background:rgba(20,30,42,.8);border:1px solid var(--line);border-radius:3px}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button{background:none;border:0;cursor:pointer;text-align:left}
+button:focus-visible,select:focus-visible,input:focus-visible{
+  outline:1.5px solid var(--accent);outline-offset:4px;border-radius:2px}
+::selection{background:rgba(143,216,234,.35)}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+
+/* ---------- carregamento / erro ---------- */
+#loading,#error{position:fixed;inset:0;display:grid;place-content:center;text-align:center;
+  padding:24px;background:var(--bg);z-index:20;font-weight:200;font-size:26px;letter-spacing:.42em}
+#loading small{display:block;margin-top:14px;font-size:11px;letter-spacing:.3em;color:var(--dim)}
+#error{font-size:15px;letter-spacing:.06em;color:var(--danger);line-height:1.7}
+
+/* ---------- base das telas ---------- */
+.screen{position:fixed;inset:0;width:100dvw;height:100dvh;z-index:5;display:flex;flex-direction:column;overflow:auto;
+  touch-action:pan-y;scrollbar-width:none;
+  padding:calc(22px + var(--sat)) calc(28px + var(--sar)) calc(18px + var(--sab)) calc(28px + var(--sal))}
+.screen::-webkit-scrollbar{display:none}
+.screen:not([hidden]){animation:screenIn .45s cubic-bezier(.22,.8,.3,1) both}
+@keyframes screenIn{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
+@keyframes riseIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* véu translúcido das telas secundárias (sem caixa) */
+.veil{background:linear-gradient(180deg,rgba(3,7,11,.58),rgba(3,7,11,.78))}
+.col{width:min(640px,100%);margin:auto 0}
+.col.center{margin:auto;text-align:center}
+.kicker{font-size:10px;font-weight:600;letter-spacing:.38em;color:var(--accent);margin-bottom:8px}
+h2{font-size:clamp(30px,5.4vw,46px);font-weight:200;letter-spacing:.24em;line-height:1.08;
+  text-transform:uppercase;text-shadow:0 2px 18px rgba(0,0,0,.55);margin-bottom:20px}
+
+/* opções de texto grandes (padrão de botão de menu) */
+.opt-btn,.stack button,.go,.back{
+  display:flex;align-items:center;gap:14px;width:100%;min-height:52px;padding:6px 2px;
+  font-size:21px;font-weight:300;letter-spacing:.22em;text-transform:uppercase;color:var(--dim);
+  text-shadow:0 1px 12px rgba(0,0,0,.6);
+  transition:color .18s,transform .18s}
+.opt-btn::before,.stack button::before,.go::before,.back::before{
+  content:"";flex:none;width:0;height:1.5px;background:var(--accent);transition:width .22s}
+@media (hover:hover){
+  .opt-btn:hover,.stack button:hover,.go:hover,.back:hover{color:#fff;transform:translateX(6px)}
+  .opt-btn:hover::before,.stack button:hover::before,.go:hover::before,.back:hover::before{width:26px}
+}
+.opt-btn:active,.stack button:active,.go:active,.back:active{color:#fff}
+.go,.stack button.go{color:#fff;font-size:24px}
+.go::before{width:26px}
+.back{font-size:15px;letter-spacing:.3em;min-height:48px;margin-top:14px}
+.stack button{justify-content:flex-start}
+.col.center.stack button,.col.center .go{justify-content:center;text-align:center}
+.col.center.stack button::before,.col.center .go::before{display:none}
+
+/* ============================================================
+   MENU PRINCIPAL — título topo-esquerdo, coluna de opções,
+   área contextual transparente, rodapé de uma linha
+   ============================================================ */
+#menu{background:var(--veil),linear-gradient(0deg,rgba(3,7,11,.55),rgba(3,7,11,0) 34%);
+  pointer-events:none;overflow:hidden}
+#menu button,#menu select,#menu .views{pointer-events:auto}
+.menuHead{flex:none}
+h1{font-size:clamp(30px,4.6vw,52px);font-weight:200;letter-spacing:.3em;line-height:1.12;
+  text-transform:uppercase;text-shadow:0 2px 22px rgba(0,0,0,.6)}
+h1 em{font-style:normal;color:var(--accent)}
+.tag{margin-top:8px;font-size:10px;font-weight:600;letter-spacing:.34em;color:var(--dim)}
+.menuGrid{flex:1;min-height:0;display:flex;gap:clamp(28px,6vw,96px);align-items:stretch;
+  margin-top:clamp(14px,4vh,44px)}
+.mainNav{flex:none;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.navBtn{display:flex;align-items:center;gap:16px;min-height:58px;padding:4px 2px;
+  font-size:clamp(21px,2.6vw,30px);font-weight:200;letter-spacing:.26em;text-transform:uppercase;
+  color:var(--dim);text-shadow:0 1px 14px rgba(0,0,0,.65);white-space:nowrap;
+  transition:color .18s,transform .18s}
+.navBtn::before{content:"";flex:none;width:0;height:1.5px;background:var(--accent);transition:width .24s}
+@media (hover:hover){.navBtn:hover{color:#fff;transform:translateX(8px)}}
+.navBtn:active{color:#fff}
+.navBtn[aria-pressed="true"],.navBtn.on,.navBtn.active{color:#fff}
+.navBtn[aria-pressed="true"]::before,.navBtn.on::before,.navBtn.active::before{width:34px}
+.mainNav .navBtn{animation:riseIn .5s cubic-bezier(.22,.8,.3,1) both}
+.mainNav .navBtn:nth-child(2){animation-delay:.05s}
+.mainNav .navBtn:nth-child(3){animation-delay:.1s}
+.mainNav .navBtn:nth-child(4){animation-delay:.15s}
+.mainNav .navBtn:nth-child(5){animation-delay:.2s}
+
+/* área contextual (voo livre / missões / aeronaves) */
+.views{flex:1;min-width:0;max-width:520px;display:flex;flex-direction:column;justify-content:center}
+.view{display:flex;flex-direction:column;min-height:0;max-height:100%}
+.view:not([hidden]){animation:screenIn .38s cubic-bezier(.22,.8,.3,1) both}
+.viewLabel{flex:none;font-size:10px;font-weight:600;letter-spacing:.38em;color:var(--accent);margin-bottom:10px}
+.cta{display:flex;align-items:center;gap:16px;min-height:64px;padding:6px 2px;
+  font-size:clamp(28px,3.4vw,38px);font-weight:200;letter-spacing:.3em;text-transform:uppercase;
+  color:#fff;text-shadow:0 0 24px rgba(143,216,234,.45),0 2px 14px rgba(0,0,0,.6);
+  transition:transform .18s}
+.cta::before{content:"";flex:none;width:38px;height:1.5px;background:var(--accent);transition:width .24s}
+@media (hover:hover){.cta:hover{transform:translateX(8px)}.cta:hover::before{width:56px}}
+.cta:active{transform:translateX(4px)}
+
+/* missões: lista vertical enxuta */
+#missionList{flex:0 1 auto;min-height:0;overflow-y:auto;touch-action:pan-y;scrollbar-width:none;
+  mask-image:linear-gradient(180deg,#000 88%,transparent);-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent)}
+#missionList::-webkit-scrollbar{display:none}
+#missionList button{display:flex;align-items:baseline;justify-content:space-between;gap:18px;
+  width:100%;min-height:48px;padding:8px 2px 8px 18px;position:relative;color:var(--dim);
+  text-shadow:0 1px 10px rgba(0,0,0,.6);transition:color .16s,transform .16s}
+#missionList button::before{content:"";position:absolute;left:0;top:50%;width:0;height:1.5px;
+  background:var(--accent);transform:translateY(-50%);transition:width .2s}
+#missionList button b,#missionList .m-name{font-size:17px;font-weight:300;letter-spacing:.18em;text-transform:uppercase;white-space:nowrap}
+#missionList .m-meta{font-size:11px;letter-spacing:.08em;color:var(--faint);text-align:right;white-space:nowrap}
+@media (hover:hover){#missionList button:not(:disabled):hover{color:#fff;transform:translateX(6px)}}
+#missionList button[aria-pressed="true"],#missionList button.active{color:#fff}
+#missionList button[aria-pressed="true"]::before,#missionList button.active::before{width:12px}
+#missionList button[aria-pressed="true"] .m-meta,#missionList button.active .m-meta{color:var(--accent)}
+#missionList button:disabled{opacity:.34;cursor:default}
+#missionInfo{flex:none;font-size:13px;line-height:1.55;color:var(--dim);margin:10px 0 2px;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+  text-shadow:0 1px 10px rgba(0,0,0,.65)}
+
+/* aeronaves: nomes grandes selecionáveis + barras finas */
+.planeBtn{display:flex;align-items:baseline;gap:16px;width:100%;min-height:56px;padding:6px 2px 6px 24px;
+  position:relative;color:var(--dim);text-shadow:0 1px 12px rgba(0,0,0,.6);
+  transition:color .16s,transform .16s}
+.planeBtn::before{content:"";position:absolute;left:0;top:50%;width:0;height:1.5px;
+  background:var(--accent);transform:translateY(-50%);transition:width .2s}
+.planeBtn b{font-size:clamp(22px,2.8vw,30px);font-weight:200;letter-spacing:.2em;text-transform:uppercase;white-space:nowrap}
+.planeBtn span{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
+@media (hover:hover){.planeBtn:hover{color:#fff;transform:translateX(6px)}}
+.planeBtn[aria-pressed="true"],.planeBtn.active{color:#fff}
+.planeBtn[aria-pressed="true"]::before,.planeBtn.active::before{width:16px}
+.planeBtn[aria-pressed="true"] span,.planeBtn.active span{color:var(--accent)}
+#planeInfo{font-size:13.5px;line-height:1.6;color:var(--dim);margin:12px 0 14px;max-width:44ch;
+  text-shadow:0 1px 10px rgba(0,0,0,.65)}
+#planeStats{display:grid;gap:9px;max-width:360px;margin-bottom:8px}
+.stat{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:14px;
+  font-size:10px;font-weight:600;letter-spacing:.26em;text-transform:uppercase;color:var(--dim)}
+.stat i{height:2px;background:rgba(205,220,232,.16)}
+.stat b{display:block;height:100%;background:var(--accent);transition:width .4s cubic-bezier(.22,.8,.3,1)}
+
+/* seletores discretos (pintura / dificuldade) */
+.pick{display:flex;align-items:center;justify-content:space-between;gap:20px;flex:none;
+  min-height:48px;max-width:420px;font-size:11px;font-weight:600;letter-spacing:.3em;
+  text-transform:uppercase;color:var(--dim)}
+.pick select{appearance:none;-webkit-appearance:none;background:transparent;border:0;
+  border-bottom:1px solid var(--hair);border-radius:0;padding:8px 18px 8px 2px;min-height:44px;
+  font-size:14px;letter-spacing:.12em;color:#fff;text-align:right;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 49%,var(--accent) 50%),linear-gradient(-45deg,transparent 49%,var(--accent) 50%);
+  background-position:calc(100% - 9px) 55%,calc(100% - 4px) 55%;background-size:5px 5px;background-repeat:no-repeat}
+.pick select option{background:#0a1219;color:#fff}
+
+/* rodapé mínimo do menu */
+.menuFoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:24px;
+  margin-top:14px;padding-top:10px;border-top:1px solid rgba(190,220,238,.1)}
+#pilotLine{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--dim);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+#btnControls{flex:none;min-height:44px;padding:4px 2px;font-size:11px;font-weight:600;
+  letter-spacing:.34em;text-transform:uppercase;color:var(--dim);transition:color .16s}
+@media (hover:hover){#btnControls:hover{color:#fff}}
+#btnControls:active{color:#fff}
+
+/* ---------- briefing cinematográfico ---------- */
+#briefingBody{font-size:15px;line-height:1.75;color:rgba(232,242,248,.88);max-width:58ch;
+  text-shadow:0 1px 10px rgba(0,0,0,.6)}
+#briefingBody b{color:#fff;font-weight:600}
+.brief-desc{font-size:16.5px;line-height:1.7}
+.brief-objective{margin-top:14px;font-size:12px;font-weight:600;letter-spacing:.26em;
+  text-transform:uppercase;color:var(--accent)}
+.brief-details{margin-top:16px;padding-top:14px;border-top:1px solid rgba(190,220,238,.12);
+  font-size:13.5px;line-height:1.75;color:var(--dim);animation:riseIn .35s cubic-bezier(.22,.8,.3,1) both}
+#btnBriefDetails{margin-top:10px}
+#btnBriefGo{margin-top:6px}
+
+/* ---------- registro / configurações / controles ---------- */
+#pilotBody{font-size:14px;line-height:1.8;color:rgba(232,242,248,.88);
+  text-shadow:0 1px 10px rgba(0,0,0,.6)}
+#pilotBody b{color:#fff;font-weight:600}
+.pilot-rank{font-size:22px;font-weight:200;letter-spacing:.2em;text-transform:uppercase;color:#fff}
+.pilot-rank b{color:var(--accent);font-weight:300}
+.pilot-line{color:var(--dim);letter-spacing:.06em}
+.pilot-head{margin:24px 0 6px;font-size:10px;font-weight:600;letter-spacing:.38em;
+  text-transform:uppercase;color:var(--accent)}
+.pilot-ach{color:var(--faint)}
+.pilot-ach.got{color:rgba(232,242,248,.92)}
+.pilot-ach span{color:var(--faint)}
+.optGrid{display:grid;grid-template-columns:1fr;column-gap:56px}
+.optSec{grid-column:1/-1;margin:22px 0 2px;font-size:10px;font-weight:600;
+  letter-spacing:.38em;text-transform:uppercase;color:var(--accent)}
+.optSec:first-child{margin-top:0}
+.opt{display:flex;justify-content:space-between;align-items:center;gap:20px;min-height:50px;
+  font-size:14px;letter-spacing:.06em;color:rgba(232,242,248,.9);
+  border-bottom:1px solid rgba(190,220,238,.08)}
+.opt select{appearance:none;-webkit-appearance:none;background:transparent;border:0;
+  border-bottom:1px solid var(--hair);border-radius:0;padding:8px 18px 8px 2px;min-height:44px;
+  min-width:132px;font-size:14px;color:#fff;text-align:right;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 49%,var(--accent) 50%),linear-gradient(-45deg,transparent 49%,var(--accent) 50%);
+  background-position:calc(100% - 9px) 55%,calc(100% - 4px) 55%;background-size:5px 5px;background-repeat:no-repeat}
+.opt select option{background:#0a1219;color:#fff}
+.opt input[type=range]{flex:1;max-width:190px;min-width:90px;height:44px;accent-color:var(--accent);touch-action:pan-x}
+.opt input[type=checkbox]{width:24px;height:24px;flex:none;accent-color:var(--accent);cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+td{padding:7px 10px 7px 0;border-bottom:1px solid rgba(190,220,238,.08);
+  color:rgba(232,242,248,.86);vertical-align:top}
+td:first-child{color:var(--accent);letter-spacing:.08em;padding-right:22px}
+.how{font-size:13px;line-height:1.75;color:var(--dim);margin-top:18px;max-width:72ch}
+.how b{color:#fff;font-weight:600}
+
+/* ---------- pausa / queda / resultado ---------- */
+#pause .col,#crash .col{width:min(440px,100%)}
+#crashTitle{color:var(--danger)}
+#crashReason{font-size:15px;line-height:1.7;color:rgba(232,242,248,.88);margin-bottom:16px}
+#resultTitle{font-size:clamp(38px,8.4vw,78px);font-weight:200;letter-spacing:.16em;margin-bottom:14px}
+#resultBody{font-size:14.5px;line-height:1.85;color:rgba(232,242,248,.88);margin-bottom:18px;
+  text-shadow:0 1px 10px rgba(0,0,0,.6)}
+#resultBody b{color:#fff;font-weight:600}
+.result-mission{font-size:11px;font-weight:600;letter-spacing:.34em;text-transform:uppercase;color:var(--dim)}
+.result-grade{font-size:clamp(30px,5vw,44px);font-weight:200;letter-spacing:.24em;
+  text-transform:uppercase;color:var(--accent);line-height:1.3}
+.result-reason{color:var(--dim)}
+.result-stats{font-size:16px;letter-spacing:.08em;color:#fff}
+.result-score{color:var(--dim)}
+.result-rewards{color:var(--accent)}
+.result-secondary{margin-top:14px;font-size:13px;color:var(--dim)}
+.result-secondary>div:first-child{font-size:10px;font-weight:600;letter-spacing:.34em;
+  text-transform:uppercase;color:var(--accent);margin-bottom:4px}
+
+/* ============================================================
+   HUD DOM — linha de objetivo, legenda, botões mínimos
+   ============================================================ */
+#top{position:fixed;z-index:3;left:calc(12px + var(--sal));right:calc(12px + var(--sar));
+  top:calc(10px + var(--sat));display:flex;justify-content:space-between;align-items:flex-start;
+  pointer-events:none;gap:10px}
+#top>div{display:flex;gap:8px;pointer-events:auto}
+#top button{min-width:52px;min-height:44px;padding:0 12px;border-radius:999px;
+  background:rgba(5,10,15,.32);border:1px solid rgba(190,220,238,.18);
+  font-size:10px;font-weight:600;letter-spacing:.24em;color:var(--dim);
+  transition:color .15s,border-color .15s}
+#top button:active{color:#fff}
+#top button.on{border-color:rgba(143,216,234,.65);color:var(--accent)}
+body.touch-controls #topDesktopOps{display:none}
+#mission{position:fixed;z-index:3;left:50%;transform:translateX(-50%);
+  top:calc(54px + var(--sat));max-width:min(560px,52vw);text-align:center;pointer-events:none;
+  font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:rgba(232,242,248,.82);
+  white-space:pre-line;text-shadow:0 1px 10px rgba(0,0,0,.75)}
+#toast{position:fixed;z-index:4;left:50%;bottom:calc(30px + var(--sab));transform:translateX(-50%);
+  width:max-content;max-width:min(520px,42vw);text-align:center;pointer-events:none;
+  font-size:13.5px;letter-spacing:.1em;color:#fff;text-shadow:0 1px 12px rgba(0,0,0,.85);
+  opacity:0;transition:opacity .25s}
+#toast.show{opacity:1}
+#flash{position:fixed;inset:0;z-index:2;pointer-events:none;
+  box-shadow:inset 0 0 120px 30px #ff2a1c;opacity:0}
+#flash.go{animation:hit .7s ease-out}
+@keyframes hit{from{opacity:.85}to{opacity:0}}
+/* Landscape-first: aviso discreto só quando o celular está em pé e a
+   trava de orientação não pegou. Sem caixa/painel (PR #9): texto fino
+   sobre um véu inferior, botão de texto para tentar tela cheia. */
+#rotate{position:fixed;z-index:30;left:0;right:0;bottom:0;display:flex;
+  align-items:center;justify-content:center;gap:18px;text-align:center;
+  padding:34px calc(20px + var(--sar)) calc(16px + var(--sab)) calc(20px + var(--sal));
+  background:linear-gradient(180deg,rgba(3,7,11,0),rgba(3,7,11,.72) 58%);
+  font-size:11px;font-weight:600;letter-spacing:.26em;text-transform:uppercase;
+  color:var(--dim);text-shadow:0 1px 10px rgba(0,0,0,.85);pointer-events:none}
+#rotate button{pointer-events:auto;min-height:44px;padding:4px 2px;color:#fff;
+  font-size:11px;font-weight:700;letter-spacing:.26em;text-transform:uppercase;
+  border-bottom:1px solid var(--accent)}
+
+/* ============================================================
+   TOUCH — translúcido, fino, alvos ≥ 44px.
+   Paisagem 780×360: manche+leme à esquerda, acelerador fino ao
+   lado, cluster direito em duas colunas (altura ≈ 180px),
+   utilitários discretos no topo direito.
+   ============================================================ */
+#touch{position:fixed;z-index:3;inset:0;width:100dvw;height:100dvh;pointer-events:none}
+#touch>*{position:absolute;pointer-events:auto;touch-action:none}
+#lookZone{right:0;top:0;bottom:0;width:48%;background:transparent}
+/* manche fino */
+#stick{left:calc(16px + var(--sal));bottom:calc(16px + var(--sab));
+  width:min(150px,42vh);aspect-ratio:1;border-radius:50%;
+  border:1px solid rgba(200,225,242,.34);background:rgba(5,10,15,.16)}
+#stick::before,#stick::after{content:"";position:absolute;background:rgba(200,225,242,.14)}
+#stick::before{left:50%;top:12%;bottom:12%;width:1px}
+#stick::after{top:50%;left:12%;right:12%;height:1px}
+#knob{position:absolute;left:33%;top:33%;width:34%;height:34%;border-radius:50%;
+  background:radial-gradient(circle at 38% 32%,rgba(255,255,255,.85),rgba(160,190,212,.45) 72%);
+  border:1px solid rgba(255,255,255,.65);pointer-events:none}
+/* leme discreto sobre o manche */
+#rudder{left:calc(16px + var(--sal));bottom:calc(24px + var(--sab) + min(150px,42vh));
+  width:min(150px,42vh);height:36px;border-radius:999px;
+  border:1px solid rgba(200,225,242,.24);background:rgba(5,10,15,.14)}
+#rudderKnob{position:absolute;left:50%;top:4px;width:28px;height:28px;margin-left:-14px;border-radius:50%;
+  background:rgba(230,242,250,.4);border:1px solid rgba(255,255,255,.6);pointer-events:none}
+#rudder span{position:absolute;inset:0;display:flex;align-items:center;padding:0 14px;
+  font-size:8.5px;letter-spacing:.3em;color:var(--faint);pointer-events:none}
+/* acelerador fino */
+#throttle{left:calc(28px + var(--sal) + min(150px,42vh));bottom:calc(16px + var(--sab));
+  width:44px;height:min(168px,47vh);border-radius:999px;
+  border:1px solid rgba(200,225,242,.3);background:rgba(5,10,15,.18);overflow:visible}
+#thrFill{position:absolute;left:50%;transform:translateX(-50%);bottom:5px;width:4px;border-radius:2px;
+  max-height:calc(100% - 10px);background:linear-gradient(var(--amber),var(--accent));pointer-events:none}
+#throttle i{position:absolute;left:8px;right:8px;bottom:85%;border-top:1px dashed rgba(255,176,46,.75);pointer-events:none}
+#thrText{position:absolute;width:64px;left:50%;transform:translateX(-50%);top:-22px;text-align:center;
+  font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;
+  color:rgba(232,242,248,.9);text-shadow:0 1px 6px #000;pointer-events:none}
+#btnBoost{left:calc(28px + var(--sal) + min(150px,42vh));bottom:calc(36px + var(--sab) + min(168px,47vh));
+  width:44px;min-height:48px;border-radius:999px;text-align:center;
+  font-size:9px;font-weight:700;letter-spacing:.14em;color:rgba(255,196,96,.85);
+  background:rgba(5,10,15,.2);border:1px solid rgba(255,176,46,.4);transition:background .12s,color .12s}
+#btnBoost.on,#btnBoost.pressed{background:rgba(255,176,46,.32);color:#ffd9a0}
+/* cluster direito: duas colunas compactas */
+#combatCluster{right:calc(14px + var(--sar));bottom:calc(16px + var(--sab));
+  display:grid;grid-template-columns:52px 72px;grid-template-rows:52px 52px 52px;gap:8px;
+  align-items:center;justify-items:center}
+#btnTarget{grid-column:1;grid-row:1}
+#btnSecondary{grid-column:1;grid-row:2}
+#btnFlare{grid-column:1;grid-row:3}
+#btnFire{grid-column:2;grid-row:1/span 2;width:72px;height:72px;border-radius:50%;text-align:center;
+  font-size:12px;font-weight:700;letter-spacing:.18em;color:#fff;
+  background:radial-gradient(circle at 42% 36%,rgba(255,106,74,.55),rgba(168,24,24,.42) 72%);
+  border:1px solid rgba(255,190,170,.55);text-shadow:0 1px 8px rgba(0,0,0,.6);transition:transform .08s,background .08s}
+#btnFire.pressed,#btnFire.on{transform:scale(.93);background:radial-gradient(circle at 42% 36%,rgba(255,140,100,.75),rgba(200,30,20,.6) 72%)}
+#btnSecondary,#btnTarget,#btnFlare{width:52px;height:52px;border-radius:50%;text-align:center;
+  font-size:9.5px;font-weight:700;letter-spacing:.1em;color:rgba(214,236,248,.92);
+  background:rgba(5,12,18,.3);border:1px solid rgba(170,212,234,.38);
+  text-shadow:0 1px 6px rgba(0,0,0,.7);transition:transform .08s,background .08s}
+#btnSecondary.pressed,#btnTarget.pressed,#btnFlare.pressed{background:rgba(120,190,225,.4);transform:scale(.94)}
+#btnBrake{grid-column:2;grid-row:3;width:72px;min-height:48px;border-radius:999px;text-align:center;
+  font-size:10px;font-weight:700;letter-spacing:.2em;color:rgba(232,242,248,.9);
+  background:rgba(5,12,18,.3);border:1px solid rgba(200,225,242,.32);transition:transform .08s,background .08s,color .08s}
+#btnBrake.on{border-color:rgba(143,216,234,.7);color:var(--accent)}
+#btnBrake.pressed{background:rgba(255,255,255,.16);transform:scale(.96)}
+/* utilitários: linha discreta no topo direito */
+#utilRow{position:fixed;right:calc(12px + var(--sar));top:calc(10px + var(--sat));
+  display:flex;gap:6px;pointer-events:auto}
+#utilRow button{min-width:48px;min-height:44px;padding:0 10px;border-radius:999px;text-align:center;
+  font-size:9.5px;font-weight:700;letter-spacing:.16em;color:var(--dim);
+  background:rgba(5,10,15,.28);border:1px solid rgba(190,220,238,.18);
+  transition:color .12s,border-color .12s,transform .08s}
+#utilRow button.on{border-color:rgba(143,216,234,.65);color:var(--accent)}
+#utilRow button.pressed{color:#fff;transform:scale(.95)}
+
+/* ---------- telas largas ---------- */
+@media (min-width:760px){
+  .optGrid{grid-template-columns:1fr 1fr}
+  #settings .col,#controls .col{width:min(880px,100%)}
+  #controls tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:56px}
+  #controls tr{display:grid;grid-template-columns:118px 1fr}
+  .how{columns:2;column-gap:56px}
+}
+
+/* ---------- paisagem baixa (celular deitado, ex. 780×360) ---------- */
+@media (orientation:landscape) and (max-height:540px){
+  .screen{padding:calc(10px + var(--sat)) calc(20px + var(--sar)) calc(8px + var(--sab)) calc(20px + var(--sal))}
+  h1{font-size:25px;letter-spacing:.26em}
+  .tag{margin-top:3px;font-size:8.5px}
+  .menuGrid{margin-top:8px;gap:clamp(24px,5vw,56px)}
+  .navBtn{min-height:44px;font-size:19px;letter-spacing:.22em}
+  .navBtn[aria-pressed="true"]::before,.navBtn.on::before,.navBtn.active::before{width:22px}
+  .viewLabel{margin-bottom:4px}
+  .cta{min-height:52px;font-size:27px}
+  .opt-btn{min-height:44px;font-size:17px}
+  #missionList button{min-height:44px;padding-top:5px;padding-bottom:5px}
+  #missionList .m-name{font-size:15px}
+  #missionInfo{-webkit-line-clamp:2;margin:6px 0 0;font-size:12.5px}
+  .pick{min-height:44px}
+  .planeBtn{min-height:46px}
+  .planeBtn b{font-size:21px}
+  #planeInfo{margin:6px 0 8px;font-size:12.5px;line-height:1.45}
+  #planeStats{gap:6px;margin-bottom:2px}
+  .menuFoot{margin-top:6px;padding-top:4px}
+  h2{font-size:27px;margin-bottom:12px}
+  .stack button,.go{min-height:46px;font-size:18px}
+  .back{min-height:44px;margin-top:8px}
+  #briefingBody{font-size:13.5px;line-height:1.6}
+  #resultTitle{font-size:40px}
+  #resultBody{font-size:13px;line-height:1.65;margin-bottom:10px}
+  .opt{min-height:46px}
+  td{padding-top:5px;padding-bottom:5px}
+}
+
+/* ---------- retrato (ex. 360px) ---------- */
+@media (orientation:portrait){
+  .screen{padding:calc(18px + var(--sat)) calc(20px + var(--sar)) calc(14px + var(--sab)) calc(20px + var(--sal))}
+  #menu{background:linear-gradient(180deg,rgba(3,7,11,.66),rgba(3,7,11,.34) 42%,rgba(3,7,11,.78))}
+  h1{font-size:29px}
+  .menuGrid{flex-direction:column;gap:10px;margin-top:16px}
+  .mainNav{flex:none;justify-content:flex-start}
+  .navBtn{min-height:46px;font-size:20px}
+  .views{max-width:none;justify-content:flex-start;overflow-y:auto;touch-action:pan-y;scrollbar-width:none}
+  .views::-webkit-scrollbar{display:none}
+  .cta{font-size:26px;min-height:54px}
+  #missionList{overflow:visible;mask-image:none;-webkit-mask-image:none}
+  #missionList .m-name{white-space:normal}
+  .planeBtn b{font-size:21px}
+  #mission{top:calc(118px + var(--sat));max-width:86vw}
+  #toast{max-width:64vw;bottom:calc(240px + var(--sab))}
+  #rotate{bottom:36%;background:none;padding-top:0;padding-bottom:0}
+  #stick{width:min(132px,37vw);left:calc(12px + var(--sal));bottom:calc(12px + var(--sab))}
+  #rudder{display:none}
+  #throttle{left:calc(22px + var(--sal) + min(132px,37vw));bottom:calc(12px + var(--sab));
+    width:42px;height:min(148px,24vh)}
+  #btnBoost{left:calc(22px + var(--sal) + min(132px,37vw));bottom:calc(36px + var(--sab) + min(148px,24vh));width:42px}
+  #combatCluster{right:calc(10px + var(--sar));bottom:calc(12px + var(--sab));
+    grid-template-columns:50px 66px;grid-template-rows:50px 50px 50px;gap:7px}
+  #btnSecondary,#btnTarget,#btnFlare{width:50px;height:50px}
+  #btnFire{width:66px;height:66px}
+  #btnBrake{width:66px}
+  #utilRow{top:calc(62px + var(--sat))}
+  #utilRow button{min-width:44px;padding:0 7px}
+}
 </style>
 </head>
 <body>
-<canvas id="gl" aria-label="3D flight view"></canvas>
+<canvas id="gl" aria-label="Vista 3D do voo"></canvas>
 <canvas id="hud" aria-hidden="true"></canvas>
+<div id="safeProbe" aria-hidden="true"></div>
 
-<style>
-#loading,#error{position:fixed;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--bg);z-index:20;letter-spacing:.2em}
-#error{letter-spacing:0;color:#ff8a80}
-</style>
-<div id="loading">MODERN AIR COMBAT<br><small style="color:var(--dim)">Building terrain and airframes…</small></div>
+<div id="loading">MODERN <span style="color:var(--accent)">AIR COMBAT</span><small>GERANDO TERRENO E AERONAVES…</small></div>
 <div id="error" hidden></div>
 
-<style>
-.screen{position:fixed;inset:0;z-index:5;display:flex;overflow:auto;touch-action:pan-y;padding:calc(14px + var(--sat)) calc(18px + var(--sar)) calc(14px + var(--sab)) calc(18px + var(--sal))}
-.panel{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--accent);padding:18px 20px;width:min(420px,100%);margin:auto}
-#menu{pointer-events:none}#menu .panel{pointer-events:auto;margin:auto auto auto 0;touch-action:pan-y}
-h1{font:800 34px/0.95 "Barlow Condensed","Arial Narrow","Roboto Condensed",sans-serif;letter-spacing:.04em;font-style:italic}
-h1 em{display:block;color:var(--accent);font-style:italic}
-h2{font:700 22px "Barlow Condensed","Arial Narrow",sans-serif;letter-spacing:.1em;margin-bottom:12px}
-.tag{color:var(--dim);font-size:12px;letter-spacing:.14em;margin:6px 0 12px}
-.planes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.planes button{padding:8px 10px;text-align:left;min-height:52px}
-.planes b{display:block;font-size:14px}.planes span{font-size:11px;color:var(--dim)}
-.planes button[aria-pressed=true]{border-color:var(--accent);background:rgba(255,176,46,.14)}
-#planeInfo{font-size:12.5px;color:var(--dim);margin:8px 0 4px}
-.stat{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:8px;font-size:11px;color:var(--dim)}
-.stat i{height:4px;background:#1b2835}.stat b{display:block;height:100%;background:var(--ok)}
-.go{display:block;width:100%;min-height:48px;margin-top:10px;font-weight:700;letter-spacing:.16em;background:var(--accent);border-color:var(--accent);color:#171003}
-.row{display:flex;gap:8px;margin-top:8px}.row button{flex:1;min-height:42px}
-.stack button{display:block;width:100%;min-height:46px;margin-top:8px;letter-spacing:.08em}
-</style>
-<section id="menu" class="screen" hidden>
-  <div class="panel">
-    <h1>MODERN<em>AIR COMBAT</em></h1>
-    <p class="tag">FREE FLIGHT · ISLAND AIR BASE</p>
-    <div class="planes">
-      <button data-plane="kestrel"><b>AV-16 Kestrel</b><span>Single-engine</span></button>
-      <button data-plane="vanta"><b>AV-31 Vanta</b><span>Twin-engine</span></button>
+<!-- ================= MENU PRINCIPAL ================= -->
+<section id="menu" class="screen" hidden aria-labelledby="menuTitle">
+  <header class="menuHead">
+    <h1 id="menuTitle">MODERN <em>AIR COMBAT</em></h1>
+    <p class="tag">REALISMO NA EXPERIÊNCIA · ARCADE NA JOGABILIDADE</p>
+  </header>
+
+  <div class="menuGrid">
+    <nav class="mainNav" aria-label="Menu principal">
+      <button class="navBtn" id="btnNavFree" data-view="free" aria-pressed="true" aria-controls="viewFree">Voo livre</button>
+      <button class="navBtn" id="btnNavMissions" data-view="missions" aria-pressed="false" aria-controls="viewMissions">Missões</button>
+      <button class="navBtn" id="btnNavAircraft" data-view="aircraft" aria-pressed="false" aria-controls="viewAircraft">Aeronaves</button>
+      <button class="navBtn" id="btnPilot">Registro</button>
+      <button class="navBtn" id="btnSettings">Configurações</button>
+    </nav>
+
+    <div class="views">
+      <section id="viewFree" class="view" aria-label="Voo livre">
+        <p class="viewLabel">VOO LIVRE</p>
+        <button class="cta" id="btnPlay">Decolar</button>
+        <button class="opt-btn" id="btnAir">Começar no ar</button>
+        <button class="opt-btn" id="btnTutorial">Treino guiado</button>
+      </section>
+
+      <section id="viewMissions" class="view" aria-label="Missões" hidden>
+        <p class="viewLabel">MISSÕES</p>
+        <div id="missionList" role="group" aria-label="Lista de missões"></div>
+        <p id="missionInfo"></p>
+        <label class="pick">Dificuldade
+          <select id="selDifficulty">
+            <option value="easy">Fácil</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Difícil</option>
+          </select>
+        </label>
+        <button class="cta" id="btnMission">Briefing</button>
+      </section>
+
+      <section id="viewAircraft" class="view" aria-label="Aeronaves" hidden>
+        <p class="viewLabel">AERONAVES</p>
+        <div role="group" aria-label="Escolher aeronave">
+          <button class="planeBtn" data-plane="kestrel" aria-pressed="true"><b>AV-16 Kestrel</b><span>Monomotor · ágil</span></button>
+          <button class="planeBtn" data-plane="vanta" aria-pressed="false"><b>AV-31 Vanta</b><span>Bimotor · potente</span></button>
+        </div>
+        <p id="planeInfo"></p>
+        <div id="planeStats"></div>
+        <label class="pick">Pintura<select id="selPaint"></select></label>
+      </section>
     </div>
-    <p id="planeInfo"></p>
-    <div id="planeStats"></div>
-    <button class="go" id="btnPlay">PLAY · RUNWAY START</button>
-    <div class="row"><button id="btnAir">Air start</button><button id="btnSettings">Settings</button><button id="btnControls">Controls</button></div>
+  </div>
+
+  <footer class="menuFoot">
+    <p id="pilotLine"></p>
+    <button id="btnControls">Controles</button>
+  </footer>
+</section>
+
+<!-- ================= BRIEFING ================= -->
+<section id="briefing" class="screen veil" hidden aria-labelledby="briefingTitle">
+  <div class="col">
+    <p class="kicker">BRIEFING DA MISSÃO</p>
+    <h2 id="briefingTitle">Briefing</h2>
+    <div id="briefingBody"></div>
+    <button class="opt-btn" id="btnBriefDetails" aria-expanded="false">Detalhes</button>
+    <button class="go" id="btnBriefGo">Decolar para a missão</button>
+    <button class="back">Voltar</button>
   </div>
 </section>
 
-<style>
-.opt{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:40px;border-bottom:1px solid var(--line)}
-.opt select{background:#111b26;border:1px solid var(--line);padding:5px 8px;min-width:130px}
-.opt input[type=range]{width:150px;accent-color:var(--accent);touch-action:pan-x}
-.opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent)}
-</style>
-<section id="settings" class="screen" hidden>
-  <div class="panel">
-    <h2>SETTINGS</h2>
-    <label class="opt">Graphics quality<select data-set="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-    <label class="opt">Sky<select data-set="time"><option value="day">Midday</option><option value="golden">Golden hour</option><option value="overcast">Overcast</option></select></label>
-    <label class="opt">Turbulence<select data-set="turbulence"><option value="off">Off</option><option value="light">Light</option><option value="heavy">Heavy</option></select></label>
-    <label class="opt">Flight assist<select data-set="assistLevel"><option value="off">Off</option><option value="low">Low</option><option value="high">High</option></select></label>
-    <label class="opt">Stick sensitivity<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
-    <label class="opt">Random system faults<input type="checkbox" data-set="faults"></label>
-    <label class="opt">Invert pitch<input type="checkbox" data-set="invert"></label>
-    <label class="opt">Touch controls<input type="checkbox" data-set="touch"></label>
-    <label class="opt">Master volume<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
-    <label class="opt">Engine and wind<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
-    <label class="opt">Warnings<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
-    <button class="back go">DONE</button>
+<!-- ================= REGISTRO ================= -->
+<section id="pilot" class="screen veil" hidden aria-labelledby="pilotTitle">
+  <div class="col">
+    <p class="kicker">PILOTO</p>
+    <h2 id="pilotTitle">Registro</h2>
+    <div id="pilotBody"></div>
+    <button class="back">Voltar</button>
   </div>
 </section>
 
-<style>
-table{width:100%;border-collapse:collapse;font-size:13px}td{padding:4px 6px;border-bottom:1px solid var(--line)}td:first-child{color:var(--accent);white-space:nowrap}
-.how{font-size:13px;color:var(--dim);margin-top:10px}
-</style>
-<section id="controls" class="screen" hidden>
-  <div class="panel">
-    <h2>CONTROLS</h2>
+<!-- ================= CONFIGURAÇÕES ================= -->
+<section id="settings" class="screen veil" hidden aria-labelledby="settingsTitle">
+  <div class="col">
+    <p class="kicker">AJUSTES</p>
+    <h2 id="settingsTitle">Configurações</h2>
+    <div class="optGrid">
+      <p class="optSec">Voo e gráficos</p>
+      <label class="opt">Qualidade gráfica<select data-set="quality"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option></select></label>
+      <label class="opt">Céu e clima<select data-set="time"><option value="dawn">Amanhecer</option><option value="day">Meio-dia</option><option value="golden">Pôr do sol</option><option value="dusk">Crepúsculo</option><option value="overcast">Nublado</option><option value="storm">Tempestade</option><option value="night">Noite</option></select></label>
+      <label class="opt">Alvo de FPS (adaptativo)<select data-set="fpsTarget"><option value="60">60 FPS</option><option value="30">30 FPS (economia)</option></select></label>
+      <label class="opt">Escala do HUD<input type="range" min="0.85" max="1.15" step="0.05" data-set="hudScale"></label>
+      <label class="opt">Rolamento da câmera<input type="range" min="0" max="1" step="0.05" data-set="camRoll"></label>
+      <label class="opt">Turbulência<select data-set="turbulence"><option value="off">Desligada</option><option value="light">Leve</option><option value="heavy">Forte</option></select></label>
+      <label class="opt">Assistência de voo<select data-set="assistLevel"><option value="off">Desligada</option><option value="low">Baixa</option><option value="high">Alta</option></select></label>
+      <label class="opt">Sensibilidade do manche<input type="range" min="0.5" max="1.5" step="0.05" data-set="sensitivity"></label>
+      <label class="opt">Falhas aleatórias<input type="checkbox" data-set="faults"></label>
+      <label class="opt">Inverter arfagem<input type="checkbox" data-set="invert"></label>
+      <label class="opt">Controles touch<input type="checkbox" data-set="touch"></label>
+      <p class="optSec">Som</p>
+      <label class="opt">Volume geral<input type="range" min="0" max="1" step="0.05" data-set="master"></label>
+      <label class="opt">Motor e vento<input type="range" min="0" max="1" step="0.05" data-set="engine"></label>
+      <label class="opt">Alertas<input type="range" min="0" max="1" step="0.05" data-set="warn"></label>
+      <p class="optSec">Conforto</p>
+      <label class="opt">Zona morta do manche<input type="range" min="0" max="0.2" step="0.01" data-set="deadzone"></label>
+      <label class="opt">Vibração<select data-set="vibration"><option value="off">Desligada</option><option value="light">Leve</option><option value="strong">Forte</option></select></label>
+      <label class="opt">Tremida de câmera<input type="range" min="0" max="1.5" step="0.1" data-set="shake"></label>
+      <label class="opt">Reduzir piscadas de alerta<input type="checkbox" data-set="reduceFlash"></label>
+    </div>
+    <button class="back">Pronto</button>
+  </div>
+</section>
+
+<!-- ================= CONTROLES ================= -->
+<section id="controls" class="screen veil" hidden aria-labelledby="controlsTitle">
+  <div class="col">
+    <p class="kicker">AJUDA</p>
+    <h2 id="controlsTitle">Controles</h2>
     <table>
-      <tr><td>S / W</td><td>Pull up / push down (or arrow keys)</td></tr>
-      <tr><td>A / D</td><td>Roll left / right</td></tr>
-      <tr><td>Q / E</td><td>Rudder left / right</td></tr>
-      <tr><td>Shift / Ctrl</td><td>Throttle up / down (X / Z also work)</td></tr>
-      <tr><td>B · V</td><td>Wheel brakes (hold) · speed brake</td></tr>
-      <tr><td>G · C</td><td>Landing gear · camera</td></tr>
-      <tr><td>Space</td><td>Pause</td></tr>
-      <tr><td>Drag · wheel</td><td>Look around · zoom (R re-centres)</td></tr>
-      <tr><td>F / T</td><td>Primary / secondary combat (stub)</td></tr>
-      <tr><td>Touch</td><td>Left stick: pitch &amp; roll · Throttle strip · BOOST · Right: look + combat / gear / brake</td></tr>
+      <tr><td>S / W</td><td>Subir / descer (ou setas)</td></tr>
+      <tr><td>A / D</td><td>Rolar para esquerda / direita</td></tr>
+      <tr><td>Q / E</td><td>Leme esquerda / direita</td></tr>
+      <tr><td>Shift / Ctrl</td><td>Acelerador + / − (X / Z também)</td></tr>
+      <tr><td>B · V</td><td>Freio das rodas (segurar) · freio aerodinâmico</td></tr>
+      <tr><td>G · C</td><td>Trem de pouso · câmera</td></tr>
+      <tr><td>Espaço</td><td>Pausar</td></tr>
+      <tr><td>Arrastar · roda</td><td>Olhar ao redor · zoom (R recentra)</td></tr>
+      <tr><td>F (segurar)</td><td>Canhão</td></tr>
+      <tr><td>T</td><td>Lançar míssil (precisa travar o alvo)</td></tr>
+      <tr><td>Tab / Y</td><td>Trocar alvo</td></tr>
+      <tr><td>J</td><td>Sinalizadores (desviar míssil inimigo)</td></tr>
+      <tr><td>Esc · H</td><td>Pausar · ajuda (controles)</td></tr>
+      <tr><td>Controle (gamepad)</td><td>Manche esquerdo voa · direito olha · RT canhão · LT turbo · A míssil · B alvo · X sinalizador · Y câmera</td></tr>
+      <tr><td>Shift no máximo</td><td>Pós-combustor (TURBO)</td></tr>
+      <tr><td>Toque</td><td>Manche esquerdo · acelerador · TURBO · FOGO canhão (segurar) · MÍSSIL · ALVO trocar · SINALIZ. desviar míssil</td></tr>
     </table>
-    <p class="how"><b>Take off:</b> throttle to 100% (or BOOST), ease back at ~150 kt, raise gear once climbing.<br><b>Land:</b> gear down below 300 kt, fly 150–170 kt, aim for two red / two white PAPI, gentle touchdown, idle + brake.<br><b>Assist:</b> Off = raw physics · Low = gentle stabilisation · High = casual-friendly recovery.<br>Stopping on the runway/apron with idle throttle repairs damage.</p>
-    <button class="back go">BACK</button>
+    <p class="how"><b>Decolar:</b> acelerador a 100% (ou TURBO), puxe suave a ~150 kt e recolha o trem ao subir.<br><b>Pousar:</b> trem baixado abaixo de 300 kt, voe a 150–170 kt, mire duas vermelhas / duas brancas do PAPI, toque suave, motor no mínimo + freio.<br><b>Assistência:</b> Desligada = física pura · Baixa = estabilização leve · Alta = recuperação fácil.<br>Parar na pista ou no pátio com o motor no mínimo repara os danos. KT = nós, FT = pés, NM = milhas náuticas, PC = pós-combustor.</p>
+    <button class="back">Voltar</button>
   </div>
 </section>
 
-<section id="pause" class="screen" hidden>
-  <div class="panel stack">
-    <h2>PAUSED</h2>
-    <button id="btnResume" class="go">RESUME</button>
-    <button id="btnRestart">Restart flight</button>
-    <button id="btnPauseSettings">Settings</button>
-    <button id="btnPauseControls">Controls</button>
-    <button id="btnFault">Fault drill: damage a random system</button>
-    <button id="btnMain">Main menu</button>
+<!-- ================= PAUSA ================= -->
+<section id="pause" class="screen veil" hidden aria-labelledby="pauseTitle">
+  <div class="col center stack">
+    <h2 id="pauseTitle">Pausado</h2>
+    <button id="btnResume" class="go">Continuar</button>
+    <button id="btnRestart">Reiniciar voo</button>
+    <button id="btnPauseSettings">Configurações</button>
+    <button id="btnPauseControls">Controles</button>
+    <button id="btnFault">Treino de falha: danificar um sistema</button>
+    <button id="btnMain">Menu principal</button>
   </div>
 </section>
 
-<section id="crash" class="screen" hidden>
-  <div class="panel stack">
-    <h2 style="color:#ff6257">AIRCRAFT LOST</h2>
+<!-- ================= QUEDA ================= -->
+<section id="crash" class="screen veil" hidden aria-labelledby="crashTitle">
+  <div class="col center stack">
+    <h2 id="crashTitle">Aeronave perdida</h2>
     <p id="crashReason"></p>
-    <button id="btnCrashRestart" class="go">FLY AGAIN</button>
-    <button id="btnCrashMain">Main menu</button>
+    <button id="btnCrashRestart" class="go">Voar de novo</button>
+    <button id="btnCrashMain">Menu principal</button>
   </div>
 </section>
 
-<style>
-#top{position:fixed;z-index:3;left:calc(10px + var(--sal));right:calc(10px + var(--sar));top:calc(8px + var(--sat));display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;gap:8px}
-#top>div{display:flex;gap:6px;pointer-events:auto}
-#top button{min-width:46px;min-height:42px;font-size:11px;letter-spacing:.08em;padding:0 9px}
-#top button.on,#btnBrake.on{border-color:var(--ok);color:var(--ok)}
-/* Touch mode: keep pause/full, hide desktop CAM/GEAR/SPD BRK (thumb cluster owns them) */
-body.touch-controls #topDesktopOps{display:none}
-#mission{position:fixed;z-index:3;left:calc(10px + var(--sal));top:calc(56px + var(--sat));font-size:12px;max-width:min(230px,28vw);background:rgba(7,11,16,.55);border-left:2px solid var(--accent);padding:4px 8px;pointer-events:none}
-#toast{position:fixed;z-index:4;left:50%;top:31%;transform:translate(-50%,0);background:rgba(7,11,16,.78);border:1px solid var(--line);padding:6px 14px;font-size:13px;text-align:center;width:max-content;max-width:80vw;opacity:0;transition:opacity .2s;pointer-events:none}
-#toast.show{opacity:1}
-#flash{position:fixed;inset:0;z-index:2;pointer-events:none;box-shadow:inset 0 0 120px 30px #ff2a1c;opacity:0}
-#flash.go{animation:hit .7s ease-out}@keyframes hit{from{opacity:.85}to{opacity:0}}
-</style>
+<!-- ================= RESULTADO ================= -->
+<section id="result" class="screen veil" hidden aria-labelledby="resultTitle">
+  <div class="col stack">
+    <h2 id="resultTitle">Missão cumprida</h2>
+    <div id="resultBody"></div>
+    <button id="btnNextMission" class="go">Próxima missão</button>
+    <button id="btnRetryMission">Repetir missão</button>
+    <button id="btnResultFree">Voo livre</button>
+    <button id="btnResultMain">Menu principal</button>
+  </div>
+</section>
+
+<!-- ================= HUD DOM ================= -->
 <div id="flash"></div>
 <div id="flightui" hidden>
   <div id="top">
-    <div><button id="btnPause" aria-label="Pause">❚❚</button><button id="btnFull">FULL</button></div>
-    <div id="topDesktopOps"><button id="btnCam">CAM</button><button id="btnGear">GEAR</button><button id="btnAirbrake">SPD BRK</button></div>
+    <div><button id="btnPause" aria-label="Pausar">❚❚</button><button id="btnFull" aria-label="Tela cheia">TELA</button></div>
+    <div id="topDesktopOps"><button id="btnCam" aria-label="Trocar câmera">CÂM</button><button id="btnGear" aria-label="Trem de pouso" aria-pressed="false">TREM</button><button id="btnAirbrake" aria-label="Freio aerodinâmico" aria-pressed="false">FREIO AERO</button></div>
   </div>
   <div id="mission"></div>
 </div>
 <div id="toast" role="status"></div>
 
-<style>
-/* ===== Cycle 3 mobile layout (landscape-first, refined feedback) ===== */
-#touch{position:fixed;z-index:3;inset:0;pointer-events:none}
-#touch>*{position:absolute;pointer-events:auto;touch-action:none}
-/* LEFT — large flight stick */
-#stick{
-  left:calc(14px + var(--sal));bottom:calc(14px + var(--sab));
-  width:min(168px,42vh);aspect-ratio:1;border-radius:50%;
-  border:2px solid rgba(200,220,240,.38);background:rgba(6,12,18,.34);
-  box-shadow:inset 0 0 22px rgba(0,0,0,.32);
-}
-#knob{
-  position:absolute;left:32%;top:32%;width:36%;height:36%;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#f2f7ff,#8ea3b4 70%,#5a6d7c);
-  border:2px solid #fff;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.45);
-  transition:transform .02s linear;
-}
-/* LEFT — throttle strip above stick area offset */
-#throttle{
-  left:calc(14px + var(--sal) + min(168px,42vh) + 10px);
-  bottom:calc(14px + var(--sab));
-  width:48px;height:min(190px,46vh);
-  border:1.5px solid rgba(200,220,240,.4);background:rgba(6,12,18,.45);border-radius:10px;
-}
-#thrFill{position:absolute;left:4px;right:4px;bottom:4px;border-radius:6px;
-  background:linear-gradient(#ffb02e 0%,#5fe39a 40%,rgba(95,227,154,.35) 100%);pointer-events:none}
-#throttle i{position:absolute;left:0;right:0;bottom:85%;border-top:1px dashed var(--accent);pointer-events:none}
-#thrText{position:absolute;width:100%;top:-20px;text-align:center;font:700 11px ui-monospace,monospace;
-  text-shadow:0 1px 3px #000;pointer-events:none;letter-spacing:.04em}
-#btnBoost{
-  left:calc(14px + var(--sal) + min(168px,42vh) + 10px);
-  bottom:calc(14px + var(--sab) + min(190px,46vh) + 8px);
-  width:48px;min-height:48px;border-radius:10px;font:700 10px system-ui,sans-serif;letter-spacing:.06em;
-  background:rgba(40,18,8,.75);border:1.5px solid rgba(255,176,46,.55);color:#ffb02e;
-}
-#btnBoost.on,#btnBoost.pressed{background:rgba(255,176,46,.35);box-shadow:0 0 14px rgba(255,176,46,.5)}
-/* Subtle rudder (optional precision) */
-#rudder{
-  left:calc(14px + var(--sal));bottom:calc(14px + var(--sab) + min(168px,42vh) + 8px);
-  width:min(168px,42vh);height:40px;border-radius:20px;
-  border:1.5px solid rgba(200,220,240,.3);background:rgba(6,12,18,.3);
-}
-#rudderKnob{position:absolute;left:50%;top:3px;width:34px;height:34px;margin-left:-17px;border-radius:50%;
-  background:rgba(230,240,250,.5);border:2px solid #fff;pointer-events:none}
-#rudder span{position:absolute;inset:0;display:flex;justify-content:space-between;align-items:center;
-  padding:0 12px;font-size:9px;color:var(--dim);pointer-events:none;letter-spacing:.08em}
-/* RIGHT — look zone (full right half, transparent) */
-#lookZone{
-  right:0;top:0;bottom:0;width:48%;
-  pointer-events:auto;touch-action:none;background:transparent;
-}
-/* RIGHT — combat + utility cluster */
-#combatCluster{
-  right:calc(12px + var(--sar));bottom:calc(14px + var(--sab));
-  display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:auto;
-}
-#btnFire{
-  width:72px;height:72px;border-radius:50%;font:800 13px system-ui,sans-serif;letter-spacing:.08em;
-  background:radial-gradient(circle at 40% 35%,#ff6a4a,#a81818 70%);
-  border:2px solid rgba(255,200,180,.7);color:#fff;box-shadow:0 4px 16px rgba(180,20,10,.45);
-}
-#btnFire.pressed{transform:scale(.93);filter:brightness(1.25);box-shadow:0 2px 10px rgba(180,20,10,.55)}
-#btnSecondary{
-  width:52px;height:52px;border-radius:50%;font:700 10px system-ui,sans-serif;
-  background:rgba(20,40,60,.78);border:1.5px solid rgba(140,180,210,.48);color:#cfe6ff;
-}
-#btnSecondary.pressed{background:rgba(80,140,200,.5);transform:scale(.95)}
-#utilRow{display:flex;gap:8px}
-#utilRow button,#btnBrake{
-  min-width:52px;min-height:44px;padding:0 8px;border-radius:10px;font:700 10px system-ui,sans-serif;
-  letter-spacing:.05em;background:rgba(10,18,28,.7);border:1.5px solid rgba(200,220,240,.36);color:#e6eef5;
-  transition:background .08s,border-color .08s,transform .08s;
-}
-#utilRow button.on,#btnBrake.on{border-color:var(--ok);color:var(--ok)}
-#utilRow button.pressed,#btnBrake.pressed{background:rgba(255,255,255,.14);transform:scale(.96)}
-/* Portrait fallback — stack carefully */
-.portrait #stick{width:min(140px,36vw);left:calc(10px + var(--sal));bottom:calc(10px + var(--sab))}
-.portrait #throttle{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);height:min(150px,38vh);width:42px}
-.portrait #btnBoost{left:calc(10px + var(--sal) + min(140px,36vw) + 8px);bottom:calc(10px + var(--sab) + min(150px,38vh) + 6px)}
-.portrait #rudder{display:none}
-.portrait #lookZone{width:55%}
-.portrait #combatCluster{bottom:calc(10px + var(--sab));right:calc(8px + var(--sar))}
-.portrait #btnFire{width:60px;height:60px}
-</style>
+<!-- ================= TOUCH ================= -->
 <div id="touch" hidden>
-  <div id="lookZone" aria-label="Camera look"></div>
-  <div id="stick" aria-label="Flight stick"><div id="knob"></div></div>
-  <div id="throttle" aria-label="Throttle"><div id="thrFill"></div><i></i><span id="thrText">0</span></div>
-  <button id="btnBoost" type="button" aria-label="Boost">BOOST</button>
-  <div id="rudder" aria-label="Rudder"><span><b>YAW</b><b></b></span><div id="rudderKnob"></div></div>
+  <div id="lookZone" role="group" aria-label="Olhar ao redor"></div>
+  <div id="stick" role="group" aria-label="Manche de voo"><div id="knob"></div></div>
+  <div id="throttle" role="group" aria-label="Acelerador"><div id="thrFill"></div><i></i><span id="thrText">0</span></div>
+  <button id="btnBoost" type="button" aria-label="Pós-combustor (segurar)">TURBO</button>
+  <div id="rudder" role="group" aria-label="Leme"><span><b>LEME</b></span><div id="rudderKnob"></div></div>
   <div id="combatCluster">
     <div id="utilRow">
-      <button id="btnTouchCam" type="button">CAM</button>
-      <button id="btnTouchGear" type="button">GEAR</button>
-      <button id="btnTouchBrake" type="button">BRK</button>
-      <button id="btnRecenter" type="button">CTR</button>
+      <button id="btnTouchCam" type="button" aria-label="Trocar câmera">CÂM</button>
+      <button id="btnTouchGear" type="button" aria-label="Trem de pouso" aria-pressed="false">TREM</button>
+      <button id="btnTouchBrake" type="button" aria-label="Freio aerodinâmico" aria-pressed="false">AERO</button>
+      <button id="btnRecenter" type="button" aria-label="Recentrar câmera">CENTRO</button>
     </div>
-    <button id="btnSecondary" type="button" aria-label="Secondary weapon">SEC</button>
-    <button id="btnFire" type="button" aria-label="Primary weapon">FIRE</button>
-    <button id="btnBrake" type="button">WHEEL</button>
+    <button id="btnTarget" type="button" aria-label="Trocar alvo">ALVO</button>
+    <button id="btnSecondary" type="button" aria-label="Lançar míssil">MÍSSIL</button>
+    <button id="btnFlare" type="button" aria-label="Sinalizadores">SINALIZ.</button>
+    <button id="btnFire" type="button" aria-label="Canhão (segurar)">FOGO</button>
+    <button id="btnBrake" type="button" aria-label="Freio das rodas (segurar)">RODA</button>
   </div>
 </div>
 
-<style>
-#rotate{position:fixed;z-index:4;left:50%;transform:translateX(-50%);bottom:calc(300px + var(--sab));display:none;background:rgba(7,11,16,.85);border:1px solid var(--accent);padding:8px 14px;font-size:13px;width:max-content;max-width:88vw;text-align:center;pointer-events:none}
-.portrait #flightui:not([hidden]) ~ #rotate{display:block}
-.portrait #menu .panel{margin:auto auto 0;max-height:72%;overflow:auto}
-@media (max-height:520px){
-  h1{font-size:25px}h1 em{display:inline;margin-left:8px}.tag{margin:2px 0 6px}.panel{padding:10px 14px}
-  #planeInfo,#planeStats{display:none}.planes button{min-height:44px}.go{min-height:40px}.planes{margin-bottom:0}
-  .stack button{min-height:36px;margin-top:5px}
-}
-</style>
-<div id="rotate">Turn your phone to landscape for the full cockpit</div>
+<div id="rotate" hidden role="status"><span>Gire o celular para jogar deitado</span><button id="btnRotateFull" type="button">Tela cheia</button></div>
 
 <script src="js/math.js"></script>
 <script src="js/gl.js"></script>
@@ -281,6 +676,8 @@ body.touch-controls #topDesktopOps{display:none}
 <script src="js/cockpit.js"></script>
 <script src="js/hud.js"></script>
 <script src="js/input.js"></script>
+<script src="js/combat.js"></script>
+<script src="js/progress.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
